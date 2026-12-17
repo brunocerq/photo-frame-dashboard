@@ -29,6 +29,25 @@ root or additional permissions. The button and physical single-tap interaction w
 in a local adaptation on the [QCREA YYD-1156](../../docs/qcrea-yyd-1156.md); the saved opt-in is
 the shared-kiosk version of that adaptation.
 
+## Dim when idle
+
+The kiosk can keep the screen at a low brightness and bring it back on touch:
+
+```sh
+adb shell am start -n com.wesbos.homehq/.MainActivity --ez dim true
+```
+
+While dimmed, a touch only wakes the screen to the system brightness; that first touch is not
+passed to the page, so a tap in the dark doesn't press a dashboard button. After 15 s without
+touches the screen dims again. Tune it with `--ei dim_level <1-255>` (default 10, Android's
+brightness scale) and `--ei dim_after <seconds>` (default 15). The settings are saved. Brightness is
+set on the kiosk's own window, so it needs no root or permission and leaves Android's brightness
+setting alone; Settings and other apps keep the normal brightness. `--ez dim false` turns it off.
+
+Many panels stop the backlight at a vendor minimum, so low `dim_level` values all look the same.
+`--ei dim_shade <0-95>` also lays a black layer of that opacity (in percent) over the page while it
+is dimmed, which darkens it further (default 0, off).
+
 ## Clear a vendor boot animation that covers the kiosk
 
 Some frames keep a vendor boot animation on top of every window after Android has finished
