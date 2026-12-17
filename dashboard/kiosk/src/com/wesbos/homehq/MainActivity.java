@@ -71,6 +71,8 @@ import java.util.Map;
  *   brightness and that first touch is not passed to the page. After 15 s without touches it dims again:
  *     adb shell am start -n com.wesbos.homehq/.MainActivity --ez dim true [--ei dim_level 10] [--ei dim_after 15]
  *   dim_level is 1-255 (Android's brightness scale), dim_after is in seconds. --ez dim false turns it off.
+ *   --ei dim_shade 0-95 also lays a black layer of that opacity (percent) over the page while dimmed,
+ *   for panels whose backlight stops at a vendor minimum.
  * - Wi-Fi with a sign-in page (captive portal): when the dashboard can't load on Wi-Fi, the kiosk
  *   checks for one and shows it, so the terms can be accepted; then it returns to the dashboard.
  */
@@ -84,6 +86,7 @@ public class MainActivity extends Activity {
   static final String PREF_DIM = "dim";
   static final String PREF_DIM_LEVEL = "dim_level";
   static final String PREF_DIM_AFTER = "dim_after";
+  static final String PREF_DIM_SHADE = "dim_shade";
   static final int DEFAULT_DIM_LEVEL = 10;
   static final int DEFAULT_DIM_AFTER_S = 15;
   static final long EXIT_HOLD_MS = 1500;
@@ -107,6 +110,7 @@ public class MainActivity extends Activity {
 
   private WebView web;
   private Button menuButton;
+  private View dimShade;
   private Thread bootanimThread;
   private final Handler handler = new Handler(Looper.getMainLooper());
   // Not cleared in onDestroy, so a navigation rebind that has started always finishes.
@@ -119,6 +123,7 @@ public class MainActivity extends Activity {
   private boolean dimEnabled, dimmed, wakeTouch;
   private int dimLevel = DEFAULT_DIM_LEVEL;
   private long dimAfterMs = DEFAULT_DIM_AFTER_S * 1000L;
+  private int dimShadePct;
   private String retryUrl;
   private String mainUrl;
   private boolean pageFailed;
@@ -339,6 +344,11 @@ public class MainActivity extends Activity {
         dp(72), dp(48), Gravity.BOTTOM | Gravity.LEFT);
     menuPosition.setMargins(dp(12), dp(12), dp(12), dp(12));
     root.addView(menuButton, menuPosition);
+    dimShade = new View(this);
+    dimShade.setBackgroundColor(Color.BLACK);
+    dimShade.setVisibility(View.GONE);
+    root.addView(dimShade, new FrameLayout.LayoutParams(
+        FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
     applyMenuButtonFlag(getIntent());
     applyDimFlag(getIntent());
     setContentView(root);
@@ -1012,12 +1022,16 @@ public class MainActivity extends Activity {
       if (intent.hasExtra(PREF_DIM_AFTER)) {
         edit.putInt(PREF_DIM_AFTER, Math.max(3, Math.min(3600, intent.getIntExtra(PREF_DIM_AFTER, DEFAULT_DIM_AFTER_S))));
       }
+      if (intent.hasExtra(PREF_DIM_SHADE)) {
+        edit.putInt(PREF_DIM_SHADE, Math.max(0, Math.min(95, intent.getIntExtra(PREF_DIM_SHADE, 0))));
+      }
       edit.apply();
     }
     dimEnabled = prefs.getBoolean(PREF_DIM, false);
+    dimShadePct = prefs.getInt(PREF_DIM_SHADE, 0);
     dimLevel = prefs.getInt(PREF_DIM_LEVEL, DEFAULT_DIM_LEVEL);
     dimAfterMs = prefs.getInt(PREF_DIM_AFTER, DEFAULT_DIM_AFTER_S) * 1000L;
-    Log.i(TAG, "Dim when idle " + (dimEnabled ? "on (level " + dimLevel + ", after " + dimAfterMs / 1000 + " s)" : "off"));
+    Log.i(TAG, "Dim when idle " + (dimEnabled ? "on (level " + dimLevel + ", shade " + dimShadePct + "%, after " + dimAfterMs / 1000 + " s)" : "off"));
     if (dimEnabled) {
       if (dimmed) dimScreen(); // a new level applies at once
       scheduleDim();
@@ -1036,11 +1050,20 @@ public class MainActivity extends Activity {
   private void dimScreen() {
     if (!dimEnabled) return;
     setWindowBrightness(dimLevel / 255f);
+    // Many panels clamp the backlight at a vendor minimum, so a black layer over the page darkens
+    // it further.
+    if (dimShadePct > 0) {
+      dimShade.setAlpha(dimShadePct / 100f);
+      dimShade.setVisibility(View.VISIBLE);
+    } else {
+      dimShade.setVisibility(View.GONE);
+    }
     dimmed = true;
   }
 
   private void wakeScreen() {
     setWindowBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE);
+    if (dimShade != null) dimShade.setVisibility(View.GONE);
     dimmed = false;
   }
 

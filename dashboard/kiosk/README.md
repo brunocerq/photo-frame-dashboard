@@ -44,6 +44,10 @@ brightness scale) and `--ei dim_after <seconds>` (default 15). The settings are 
 set on the kiosk's own window, so it needs no root or permission and leaves Android's brightness
 setting alone; Settings and other apps keep the normal brightness. `--ez dim false` turns it off.
 
+Many panels stop the backlight at a vendor minimum, so low `dim_level` values all look the same.
+`--ei dim_shade <0-95>` also lays a black layer of that opacity (in percent) over the page while it
+is dimmed, which darkens it further (default 0, off).
+
 ## Clear a vendor boot animation that covers the kiosk
 
 Some frames keep a vendor boot animation on top of every window after Android has finished
