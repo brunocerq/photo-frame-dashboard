@@ -174,7 +174,7 @@ final class Screensaver {
       + "@keyframes m1{to{transform:translate(30vw,25vh) scale(1.15)}}\n"
       + "@keyframes m2{to{transform:translate(-35vw,-20vh) scale(.9)}}\n"
       + "@keyframes m3{to{transform:translate(-25vw,-15vh) scale(1.3)}}\n"
-      + "#art{position:absolute;inset:-8%;background-size:cover;background-position:center;filter:blur(3px) brightness(.75);opacity:0;transition:opacity 2s}\n"
+      + "#art{position:absolute;inset:-1%;background-size:cover;background-position:center;filter:blur(3px) brightness(.75);opacity:0;transition:opacity 2s}\n"
       + "body.playing #art{opacity:1}\n"
       + "#shade{position:absolute;inset:0;background:radial-gradient(ellipse at center,rgba(0,0,0,.55) 0%,rgba(0,0,0,.25) 60%,rgba(0,0,0,.25) 100%);display:none}\n"
       + "body.playing #shade{display:block}\n"
