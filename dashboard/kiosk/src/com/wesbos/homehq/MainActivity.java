@@ -107,6 +107,8 @@ public class MainActivity extends Activity {
   static final long PORTAL_GIVE_UP_MS = 10 * 60 * 1000;
   static final int PROBE_ONLINE = 0, PROBE_PORTAL = 1, PROBE_FAILED = 2;
   static final long TIME_NUDGE_MS = 60 * 1000;
+  // A clock jump this big since the page loaded means it loaded with the wrong date.
+  static final long CLOCK_JUMP_MS = 10 * 60 * 1000;
 
   private WebView web;
   private Button menuButton;
@@ -137,6 +139,10 @@ public class MainActivity extends Activity {
   private boolean probing, portalFound, portalMode, portalDismissed, portalFailed;
   private long portalSince;
   private long lastTimeNudge = -TIME_NUDGE_MS;
+  // Wall clock and uptime when the page last loaded, and whether a part of it hit a certificate
+  // date error since. Used to reload once network time arrives after a power cut.
+  private long loadWall, loadElapsed;
+  private boolean subresourceCertError;
   private LinearLayout portalBar;
   private TextView portalText;
 
@@ -168,6 +174,8 @@ public class MainActivity extends Activity {
   private final BroadcastReceiver networkChange = new BroadcastReceiver() {
     @Override
     public void onReceive(Context context, Intent intent) {
+      if (resumed && Intent.ACTION_TIME_CHANGED.equals(intent.getAction())
+          && offline.getVisibility() != View.VISIBLE && reloadAfterClockFix()) return;
       if (!resumed || retryUrl == null || offline.getVisibility() != View.VISIBLE || !wifiConnected()) return;
       Log.i(TAG, "Wi-Fi connected or clock changed, retrying now");
       showOffline();
@@ -296,6 +304,8 @@ public class MainActivity extends Activity {
         // CA, so one such image must not cover a working page; only the page itself counts.
         if (mainUrl != null && !mainUrl.equals(error.getUrl())) {
           Log.w(TAG, "Certificate error " + error.getPrimaryError() + " on a subresource; blocked");
+          if (error.hasError(SslError.SSL_NOTYETVALID) || error.hasError(SslError.SSL_EXPIRED)
+              || error.hasError(SslError.SSL_DATE_INVALID)) subresourceCertError = true;
           return;
         }
         if (portalMode) {
@@ -457,7 +467,26 @@ public class MainActivity extends Activity {
   // page here too.
   private void load(String url) {
     mainUrl = url;
+    loadWall = System.currentTimeMillis();
+    loadElapsed = SystemClock.elapsedRealtime();
+    subresourceCertError = false;
     web.loadUrl(url);
+  }
+
+  /**
+   * After a power cut, frames without a clock battery can load the page itself (from cache, or
+   * before checking dates) while its scripts and live connection fail on the old date. The page
+   * then sits there broken ("Socket status unknown"). When the clock changes, reload the dashboard
+   * if the page loaded under a clock that was far off, or if parts of it hit certificate date errors.
+   */
+  private boolean reloadAfterClockFix() {
+    if (mainUrl == null || portalMode) return false;
+    long jump = (System.currentTimeMillis() - loadWall) - (SystemClock.elapsedRealtime() - loadElapsed);
+    if (Math.abs(jump) < CLOCK_JUMP_MS && !subresourceCertError) return false;
+    Log.i(TAG, "Clock changed by " + (jump / 1000) + " s since the page loaded"
+        + (subresourceCertError ? " (with certificate errors)" : "") + ", reloading");
+    load(mainUrl);
+    return true;
   }
 
   private String savedUrl() {
