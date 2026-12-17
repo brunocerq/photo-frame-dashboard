@@ -89,6 +89,10 @@ public class MainActivity extends Activity {
   static final String PREF_DIM_SHADE = "dim_shade";
   static final int DEFAULT_DIM_LEVEL = 10;
   static final int DEFAULT_DIM_AFTER_S = 15;
+  static final String PREF_SAVER = "saver";
+  static final String PREF_SAVER_AFTER = "saver_after";
+  static final String PREF_SPOTIFY_REFRESH = "spotify_refresh";
+  static final int DEFAULT_SAVER_AFTER_MIN = 5;
   static final long EXIT_HOLD_MS = 1500;
   static final int CANCEL_POINTER_IDS = 10; // touch ids 0-9
   static final long RETRY_MS = 5000;
@@ -126,6 +130,10 @@ public class MainActivity extends Activity {
   private int dimLevel = DEFAULT_DIM_LEVEL;
   private long dimAfterMs = DEFAULT_DIM_AFTER_S * 1000L;
   private int dimShadePct;
+  // Screensaver: on, minutes idle before it shows, and the touch that closed it is kept from the page.
+  private Screensaver saver;
+  private boolean saverEnabled, saverTouch;
+  private long saverAfterMs = DEFAULT_SAVER_AFTER_MIN * 60000L;
   private String retryUrl;
   private String mainUrl;
   private boolean pageFailed;
@@ -187,6 +195,7 @@ public class MainActivity extends Activity {
   };
 
   private final Runnable dimNow = this::dimScreen;
+  private final Runnable saverNow = this::showSaver;
 
   // While the sign-in page is up, check every few seconds whether the frame is online yet.
   private final Runnable portalCheck = this::checkPortal;
@@ -354,6 +363,9 @@ public class MainActivity extends Activity {
         dp(72), dp(48), Gravity.BOTTOM | Gravity.LEFT);
     menuPosition.setMargins(dp(12), dp(12), dp(12), dp(12));
     root.addView(menuButton, menuPosition);
+    saver = new Screensaver(this);
+    root.addView(saver.getView(), new FrameLayout.LayoutParams(
+        FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
     dimShade = new View(this);
     dimShade.setBackgroundColor(Color.BLACK);
     dimShade.setVisibility(View.GONE);
@@ -361,6 +373,7 @@ public class MainActivity extends Activity {
         FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
     applyMenuButtonFlag(getIntent());
     applyDimFlag(getIntent());
+    applySaverFlag(getIntent());
     setContentView(root);
 
     String url = urlFrom(getIntent());
@@ -379,6 +392,7 @@ public class MainActivity extends Activity {
     web.onResume();
     NavigationService.setDashboardVisible(true);
     scheduleDim();
+    scheduleSaver();
     if (portalMode) {
       handler.removeCallbacks(portalCheck);
       handler.post(portalCheck);
@@ -401,6 +415,8 @@ public class MainActivity extends Activity {
     handler.removeCallbacks(stall);
     handler.removeCallbacks(portalCheck);
     handler.removeCallbacks(dimNow);
+    handler.removeCallbacks(saverNow);
+    if (saver != null) saver.hide();
     NavigationService.setDashboardVisible(false);
     super.onPause();
   }
@@ -415,6 +431,7 @@ public class MainActivity extends Activity {
     applyMenuButtonFlag(intent);
     applyBootanimFlag(intent);
     applyDimFlag(intent);
+    applySaverFlag(intent);
     String url = urlFrom(intent);
     if (url != null) {
       closePortal();
@@ -868,6 +885,7 @@ public class MainActivity extends Activity {
   protected void onDestroy() {
     unregisterReceiver(networkChange);
     handler.removeCallbacksAndMessages(null);
+    if (saver != null) saver.destroy();
     if (web != null) web.destroy();
     super.onDestroy();
   }
@@ -979,6 +997,22 @@ public class MainActivity extends Activity {
   /** Watches for the two-finger exit hold; all touches still go to the page (after a stale-touch reset). */
   @Override
   public boolean dispatchTouchEvent(MotionEvent e) {
+    if (saverEnabled) {
+      int action = e.getActionMasked();
+      if (action == MotionEvent.ACTION_DOWN && saver.isShowing()) {
+        // A touch on the screensaver only closes it (and wakes a dimmed screen).
+        saverTouch = true;
+        saver.hide();
+        if (dimmed) wakeScreen();
+      }
+      if (saverTouch) {
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) saverTouch = false;
+        scheduleDim();
+        scheduleSaver();
+        return true;
+      }
+      scheduleSaver();
+    }
     if (dimEnabled) {
       int action = e.getActionMasked();
       if (action == MotionEvent.ACTION_DOWN && dimmed) {
@@ -1069,6 +1103,49 @@ public class MainActivity extends Activity {
       wakeTouch = false;
       wakeScreen();
     }
+  }
+
+  /** Saved screensaver settings: on/off, idle minutes, and the Spotify refresh token for covers. */
+  private void applySaverFlag(Intent intent) {
+    android.content.SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+    if (intent != null) {
+      android.content.SharedPreferences.Editor edit = prefs.edit();
+      if (intent.hasExtra(PREF_SAVER)) edit.putBoolean(PREF_SAVER, intent.getBooleanExtra(PREF_SAVER, false));
+      if (intent.hasExtra(PREF_SAVER_AFTER)) {
+        edit.putInt(PREF_SAVER_AFTER, Math.max(1, Math.min(240, intent.getIntExtra(PREF_SAVER_AFTER, DEFAULT_SAVER_AFTER_MIN))));
+      }
+      if (intent.hasExtra(PREF_SPOTIFY_REFRESH)) {
+        String token = intent.getStringExtra(PREF_SPOTIFY_REFRESH);
+        if (token == null || token.isEmpty()) edit.remove(PREF_SPOTIFY_REFRESH);
+        else edit.putString(PREF_SPOTIFY_REFRESH, token);
+      }
+      edit.apply();
+    }
+    saverEnabled = prefs.getBoolean(PREF_SAVER, false);
+    saverAfterMs = prefs.getInt(PREF_SAVER_AFTER, DEFAULT_SAVER_AFTER_MIN) * 60000L;
+    String token = prefs.getString(PREF_SPOTIFY_REFRESH, null);
+    saver.setRefreshToken(token);
+    // Never log the token itself.
+    Log.i(TAG, "Screensaver " + (saverEnabled ? "on (after " + saverAfterMs / 60000 + " min, Spotify "
+        + (token != null ? "set" : "not set") + ")" : "off"));
+    if (saverEnabled) {
+      scheduleSaver();
+    } else {
+      handler.removeCallbacks(saverNow);
+      saverTouch = false;
+      saver.hide();
+    }
+  }
+
+  private void scheduleSaver() {
+    handler.removeCallbacks(saverNow);
+    if (saverEnabled && resumed) handler.postDelayed(saverNow, saverAfterMs);
+  }
+
+  private void showSaver() {
+    if (!saverEnabled || !resumed) return;
+    cancelPageTouches();
+    saver.show();
   }
 
   private void scheduleDim() {
