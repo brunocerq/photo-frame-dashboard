@@ -67,6 +67,10 @@ import java.util.Map;
  * - Or keep the vendor Home app and open the kiosk after boot (--ez boot false undoes it; Android 10+
  *   also needs: adb shell appops set com.wesbos.homehq SYSTEM_ALERT_WINDOW allow):
  *     adb shell am start -n com.wesbos.homehq/.MainActivity --ez boot true
+ * - Dim when idle (opt-in): the screen stays at a low brightness; a touch brings back the system
+ *   brightness and that first touch is not passed to the page. After 15 s without touches it dims again:
+ *     adb shell am start -n com.wesbos.homehq/.MainActivity --ez dim true [--ei dim_level 10] [--ei dim_after 15]
+ *   dim_level is 1-255 (Android's brightness scale), dim_after is in seconds. --ez dim false turns it off.
  * - Wi-Fi with a sign-in page (captive portal): when the dashboard can't load on Wi-Fi, the kiosk
  *   checks for one and shows it, so the terms can be accepted; then it returns to the dashboard.
  */
@@ -77,6 +81,11 @@ public class MainActivity extends Activity {
   static final String PREF_URL = "url";
   static final String PREF_MENU_BUTTON = "menu_button";
   static final String PREF_BOOTANIM_EXIT = "bootanim_exit";
+  static final String PREF_DIM = "dim";
+  static final String PREF_DIM_LEVEL = "dim_level";
+  static final String PREF_DIM_AFTER = "dim_after";
+  static final int DEFAULT_DIM_LEVEL = 10;
+  static final int DEFAULT_DIM_AFTER_S = 15;
   static final long EXIT_HOLD_MS = 1500;
   static final int CANCEL_POINTER_IDS = 10; // touch ids 0-9
   static final long RETRY_MS = 5000;
@@ -106,6 +115,10 @@ public class MainActivity extends Activity {
   private final float[] exitX = new float[2];
   private final float[] exitY = new float[2];
   private boolean exitArmed;
+  // Dim when idle: the screen is dimmed now, and the touch that woke it is being kept from the page.
+  private boolean dimEnabled, dimmed, wakeTouch;
+  private int dimLevel = DEFAULT_DIM_LEVEL;
+  private long dimAfterMs = DEFAULT_DIM_AFTER_S * 1000L;
   private String retryUrl;
   private String mainUrl;
   private boolean pageFailed;
@@ -160,6 +173,8 @@ public class MainActivity extends Activity {
     }
   };
 
+  private final Runnable dimNow = this::dimScreen;
+
   // While the sign-in page is up, check every few seconds whether the frame is online yet.
   private final Runnable portalCheck = this::checkPortal;
 
@@ -170,6 +185,8 @@ public class MainActivity extends Activity {
       handler.removeCallbacks(showControls);
       Log.i(TAG, "Opening kiosk controls");
       cancelPageTouches();
+      handler.removeCallbacks(dimNow); // the menu's own window is not dimmed by this one
+      wakeScreen();
       new AlertDialog.Builder(MainActivity.this)
           .setTitle("Home HQ")
           .setItems(new String[] {"Open launcher", "Android settings", "Wi-Fi settings", "Reload dashboard"},
@@ -323,6 +340,7 @@ public class MainActivity extends Activity {
     menuPosition.setMargins(dp(12), dp(12), dp(12), dp(12));
     root.addView(menuButton, menuPosition);
     applyMenuButtonFlag(getIntent());
+    applyDimFlag(getIntent());
     setContentView(root);
 
     String url = urlFrom(getIntent());
@@ -340,6 +358,7 @@ public class MainActivity extends Activity {
     web.resumeTimers();
     web.onResume();
     NavigationService.setDashboardVisible(true);
+    scheduleDim();
     if (portalMode) {
       handler.removeCallbacks(portalCheck);
       handler.post(portalCheck);
@@ -361,6 +380,7 @@ public class MainActivity extends Activity {
     handler.removeCallbacks(retry);
     handler.removeCallbacks(stall);
     handler.removeCallbacks(portalCheck);
+    handler.removeCallbacks(dimNow);
     NavigationService.setDashboardVisible(false);
     super.onPause();
   }
@@ -374,6 +394,7 @@ public class MainActivity extends Activity {
     applyBootFlag(intent);
     applyMenuButtonFlag(intent);
     applyBootanimFlag(intent);
+    applyDimFlag(intent);
     String url = urlFrom(intent);
     if (url != null) {
       closePortal();
@@ -919,6 +940,20 @@ public class MainActivity extends Activity {
   /** Watches for the two-finger exit hold; all touches still go to the page (after a stale-touch reset). */
   @Override
   public boolean dispatchTouchEvent(MotionEvent e) {
+    if (dimEnabled) {
+      int action = e.getActionMasked();
+      if (action == MotionEvent.ACTION_DOWN && dimmed) {
+        // A touch on a dimmed screen only wakes it, so a tap in the dark doesn't press a button.
+        wakeTouch = true;
+        wakeScreen();
+      }
+      if (wakeTouch) {
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) wakeTouch = false;
+        scheduleDim();
+        return true;
+      }
+      scheduleDim();
+    }
     switch (e.getActionMasked()) {
       case MotionEvent.ACTION_DOWN:
         // Android sends DOWN only when every earlier finger has lifted. If the page still holds a
@@ -962,6 +997,60 @@ public class MainActivity extends Activity {
     return super.dispatchTouchEvent(e);
   }
 
+  /**
+   * Saved settings for dimming when idle. Brightness is set on this window only, so nothing in
+   * Android's settings changes, and the system brightness is what a touch brings back.
+   */
+  private void applyDimFlag(Intent intent) {
+    android.content.SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+    if (intent != null) {
+      android.content.SharedPreferences.Editor edit = prefs.edit();
+      if (intent.hasExtra(PREF_DIM)) edit.putBoolean(PREF_DIM, intent.getBooleanExtra(PREF_DIM, false));
+      if (intent.hasExtra(PREF_DIM_LEVEL)) {
+        edit.putInt(PREF_DIM_LEVEL, Math.max(1, Math.min(255, intent.getIntExtra(PREF_DIM_LEVEL, DEFAULT_DIM_LEVEL))));
+      }
+      if (intent.hasExtra(PREF_DIM_AFTER)) {
+        edit.putInt(PREF_DIM_AFTER, Math.max(3, Math.min(3600, intent.getIntExtra(PREF_DIM_AFTER, DEFAULT_DIM_AFTER_S))));
+      }
+      edit.apply();
+    }
+    dimEnabled = prefs.getBoolean(PREF_DIM, false);
+    dimLevel = prefs.getInt(PREF_DIM_LEVEL, DEFAULT_DIM_LEVEL);
+    dimAfterMs = prefs.getInt(PREF_DIM_AFTER, DEFAULT_DIM_AFTER_S) * 1000L;
+    Log.i(TAG, "Dim when idle " + (dimEnabled ? "on (level " + dimLevel + ", after " + dimAfterMs / 1000 + " s)" : "off"));
+    if (dimEnabled) {
+      if (dimmed) dimScreen(); // a new level applies at once
+      scheduleDim();
+    } else {
+      handler.removeCallbacks(dimNow);
+      wakeTouch = false;
+      wakeScreen();
+    }
+  }
+
+  private void scheduleDim() {
+    handler.removeCallbacks(dimNow);
+    if (dimEnabled && resumed) handler.postDelayed(dimNow, dimAfterMs);
+  }
+
+  private void dimScreen() {
+    if (!dimEnabled) return;
+    setWindowBrightness(dimLevel / 255f);
+    dimmed = true;
+  }
+
+  private void wakeScreen() {
+    setWindowBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE);
+    dimmed = false;
+  }
+
+  private void setWindowBrightness(float value) {
+    WindowManager.LayoutParams lp = getWindow().getAttributes();
+    if (lp.screenBrightness == value) return;
+    lp.screenBrightness = value;
+    getWindow().setAttributes(lp);
+  }
+
   private void cancelExit() {
     if (!exitArmed) return;
     exitArmed = false;
@@ -997,8 +1086,13 @@ public class MainActivity extends Activity {
   @Override
   public void onWindowFocusChanged(boolean hasFocus) {
     super.onWindowFocusChanged(hasFocus);
-    if (hasFocus) hideSystemUi();
-    else cancelPageTouches(); // a dialog or another app took over mid-touch
+    if (hasFocus) {
+      hideSystemUi();
+      scheduleDim();
+    } else {
+      cancelPageTouches(); // a dialog or another app took over mid-touch
+      handler.removeCallbacks(dimNow);
+    }
   }
 
   private void hideSystemUi() {
