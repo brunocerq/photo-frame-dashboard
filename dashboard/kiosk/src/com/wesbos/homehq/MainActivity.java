@@ -90,7 +90,8 @@ public class MainActivity extends Activity {
   static final int DEFAULT_DIM_LEVEL = 10;
   static final int DEFAULT_DIM_AFTER_S = 15;
   static final String PREF_SAVER = "saver";
-  static final String PREF_SAVER_AFTER = "saver_after";
+  static final String PREF_SAVER_AFTER = "saver_after";      // extra, minutes
+  static final String PREF_SAVER_AFTER_S = "saver_after_s";  // saved value, and extra in seconds for tests
   static final String PREF_SPOTIFY_REFRESH = "spotify_refresh";
   static final int DEFAULT_SAVER_AFTER_MIN = 5;
   static final long EXIT_HOLD_MS = 1500;
@@ -1112,7 +1113,11 @@ public class MainActivity extends Activity {
       android.content.SharedPreferences.Editor edit = prefs.edit();
       if (intent.hasExtra(PREF_SAVER)) edit.putBoolean(PREF_SAVER, intent.getBooleanExtra(PREF_SAVER, false));
       if (intent.hasExtra(PREF_SAVER_AFTER)) {
-        edit.putInt(PREF_SAVER_AFTER, Math.max(1, Math.min(240, intent.getIntExtra(PREF_SAVER_AFTER, DEFAULT_SAVER_AFTER_MIN))));
+        int min = Math.max(1, Math.min(240, intent.getIntExtra(PREF_SAVER_AFTER, DEFAULT_SAVER_AFTER_MIN)));
+        edit.putInt(PREF_SAVER_AFTER_S, min * 60);
+      }
+      if (intent.hasExtra(PREF_SAVER_AFTER_S)) {
+        edit.putInt(PREF_SAVER_AFTER_S, Math.max(5, Math.min(14400, intent.getIntExtra(PREF_SAVER_AFTER_S, DEFAULT_SAVER_AFTER_MIN * 60))));
       }
       if (intent.hasExtra(PREF_SPOTIFY_REFRESH)) {
         String token = intent.getStringExtra(PREF_SPOTIFY_REFRESH);
@@ -1122,11 +1127,11 @@ public class MainActivity extends Activity {
       edit.apply();
     }
     saverEnabled = prefs.getBoolean(PREF_SAVER, false);
-    saverAfterMs = prefs.getInt(PREF_SAVER_AFTER, DEFAULT_SAVER_AFTER_MIN) * 60000L;
+    saverAfterMs = prefs.getInt(PREF_SAVER_AFTER_S, DEFAULT_SAVER_AFTER_MIN * 60) * 1000L;
     String token = prefs.getString(PREF_SPOTIFY_REFRESH, null);
     saver.setRefreshToken(token);
     // Never log the token itself.
-    Log.i(TAG, "Screensaver " + (saverEnabled ? "on (after " + saverAfterMs / 60000 + " min, Spotify "
+    Log.i(TAG, "Screensaver " + (saverEnabled ? "on (after " + saverAfterMs / 1000 + " s, Spotify "
         + (token != null ? "set" : "not set") + ")" : "off"));
     if (saverEnabled) {
       scheduleSaver();

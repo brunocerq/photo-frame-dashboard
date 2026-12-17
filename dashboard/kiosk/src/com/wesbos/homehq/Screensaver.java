@@ -116,11 +116,10 @@ final class Screensaver {
     JSONObject item = r.optJSONObject("item");
     if (item == null) return null;
     JSONObject album = item.optJSONObject("album");
-    // Smallest cover: it is blurred anyway, and decodes fast on the frame.
+    // Largest cover (first, 640 px): the background is only lightly blurred, so it must stay sharp.
     JSONArray images = album != null ? album.optJSONArray("images") : item.optJSONArray("images");
     if (images == null || images.length() == 0) return null;
-    String image = images.getJSONObject(images.length() - 1).optString("url");
-    if (images.length() > 1) image = images.getJSONObject(images.length() - 2).optString("url", image);
+    String image = images.getJSONObject(0).optString("url");
     StringBuilder artists = new StringBuilder();
     JSONArray list = item.optJSONArray("artists");
     for (int i = 0; list != null && i < list.length(); i++) {
@@ -175,8 +174,10 @@ final class Screensaver {
       + "@keyframes m1{to{transform:translate(30vw,25vh) scale(1.15)}}\n"
       + "@keyframes m2{to{transform:translate(-35vw,-20vh) scale(.9)}}\n"
       + "@keyframes m3{to{transform:translate(-25vw,-15vh) scale(1.3)}}\n"
-      + "#art{position:absolute;inset:-5%;background-size:cover;background-position:center;filter:blur(14px) brightness(.4);opacity:0;transition:opacity 2s}\n"
+      + "#art{position:absolute;inset:-5%;background-size:cover;background-position:center;filter:blur(3px) brightness(.75);opacity:0;transition:opacity 2s}\n"
       + "body.playing #art{opacity:1}\n"
+      + "#shade{position:absolute;inset:0;background:radial-gradient(ellipse at center,rgba(0,0,0,.55) 0%,rgba(0,0,0,.15) 60%,rgba(0,0,0,0) 100%);display:none}\n"
+      + "body.playing #shade{display:block}\n"
       + "body.playing .blob{display:none}\n"
       + "#clock{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);text-align:center;color:#fff;transition:left 3s ease,top 3s ease;text-shadow:0 4px 30px rgba(0,0,0,.45);white-space:nowrap}\n"
       + "#time{font-size:22vh;font-weight:700;line-height:1;font-variant-numeric:tabular-nums}\n"
@@ -186,7 +187,7 @@ final class Screensaver {
       + "#track{margin-top:2vh;font-size:3.6vh;color:rgba(255,255,255,.7);max-width:80vw;overflow:hidden;text-overflow:ellipsis;display:none}\n"
       + "body.playing #track{display:block}\n"
       + "</style></head><body>\n"
-      + "<div class=\"blob b1\"></div><div class=\"blob b2\"></div><div class=\"blob b3\"></div><div id=\"art\"></div>\n"
+      + "<div class=\"blob b1\"></div><div class=\"blob b2\"></div><div class=\"blob b3\"></div><div id=\"art\"></div><div id=\"shade\"></div>\n"
       + "<div id=\"clock\"><div id=\"time\"></div><div id=\"date\"></div><div id=\"track\"></div></div>\n"
       + "<script>\n"
       + "var t=document.getElementById('time'),d=document.getElementById('date'),c=document.getElementById('clock'),a=document.getElementById('art'),k=document.getElementById('track');\n"

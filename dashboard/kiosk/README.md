@@ -372,6 +372,8 @@ A touch closes it without reaching the page. Opt-in:
 
     adb shell am start -n com.wesbos.homehq/.Home --ez saver true --ei saver_after 5
 
+`--ei saver_after_s 5` sets the wait in seconds instead, for a quick test.
+
 With a Spotify refresh token (`--es spotify_refresh <token>`, empty to clear), the blurred cover of
 what is playing becomes the background and the track shows under the date. The token is exchanged
 for an access token at `Screensaver.AUTH_URL` and is never logged.
