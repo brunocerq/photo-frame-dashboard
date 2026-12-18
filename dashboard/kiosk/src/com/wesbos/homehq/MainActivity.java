@@ -95,6 +95,9 @@ public class MainActivity extends Activity {
   static final String PREF_SAVER_AFTER = "saver_after";      // extra, minutes
   static final String PREF_SAVER_AFTER_S = "saver_after_s";  // saved value, and extra in seconds for tests
   static final String PREF_SPOTIFY_REFRESH = "spotify_refresh";
+  static final String PREF_WALLPAPERS = "wallpapers";            // base URL of the wallpaper server
+  static final String PREF_WALLPAPER_EVERY = "wallpaper_every";  // seconds per wallpaper
+  static final int DEFAULT_WALLPAPER_EVERY_S = 60;
   static final int DEFAULT_SAVER_AFTER_MIN = 5;
   static final long EXIT_HOLD_MS = 1500;
   static final int CANCEL_POINTER_IDS = 10; // touch ids 0-9
@@ -1154,15 +1157,28 @@ public class MainActivity extends Activity {
         if (token == null || token.isEmpty()) edit.remove(PREF_SPOTIFY_REFRESH);
         else edit.putString(PREF_SPOTIFY_REFRESH, token);
       }
+      if (intent.hasExtra(PREF_WALLPAPERS)) {
+        String url = intent.getStringExtra(PREF_WALLPAPERS);
+        if (url == null || url.isEmpty()) edit.remove(PREF_WALLPAPERS);
+        else edit.putString(PREF_WALLPAPERS, url);
+      }
+      if (intent.hasExtra(PREF_WALLPAPER_EVERY)) {
+        edit.putInt(PREF_WALLPAPER_EVERY, Math.max(10, Math.min(86400,
+            intent.getIntExtra(PREF_WALLPAPER_EVERY, DEFAULT_WALLPAPER_EVERY_S))));
+      }
       edit.apply();
     }
     saverEnabled = prefs.getBoolean(PREF_SAVER, false);
     saverAfterMs = prefs.getInt(PREF_SAVER_AFTER_S, DEFAULT_SAVER_AFTER_MIN * 60) * 1000L;
     String token = prefs.getString(PREF_SPOTIFY_REFRESH, null);
     saver.setRefreshToken(token);
+    String walls = prefs.getString(PREF_WALLPAPERS, null);
+    int wallEvery = prefs.getInt(PREF_WALLPAPER_EVERY, DEFAULT_WALLPAPER_EVERY_S);
+    saver.setWallpapers(walls, wallEvery);
     // Never log the token itself.
     Log.i(TAG, "Screensaver " + (saverEnabled ? "on (after " + saverAfterMs / 1000 + " s, Spotify "
-        + (token != null ? "set" : "not set") + ")" : "off"));
+        + (token != null ? "set" : "not set") + ", wallpapers "
+        + (walls != null ? walls + " every " + wallEvery + " s" : "off") + ")" : "off"));
     if (saverEnabled) {
       scheduleSaver();
     } else {
