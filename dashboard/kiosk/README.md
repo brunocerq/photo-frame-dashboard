@@ -50,7 +50,12 @@ is dimmed, which darkens it further (default 0, off).
 
 A dashboard tile can switch it too. The kiosk gives every page and frame a `window.HomeHQ` object
 with `isDimOn()`, `setDim(true|false)` and `toggleDim()`; the choice is saved like `--ez dim`. It
-offers only this switch, because any page or iframe in the WebView can call it.
+offers only this switch and the screensaver button below, because any page or iframe in the WebView
+can call it.
+
+A tile can also start the screensaver at once with `window.HomeHQ.startSaver()` (and check
+`isSaverOn()`). It works only while the screensaver is turned on (`--ez saver true`), since only then
+does a touch close it.
 
 ## Clear a vendor boot animation that covers the kiosk
 

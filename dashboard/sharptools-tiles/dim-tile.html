@@ -5,6 +5,7 @@
     Precisa do kiosk com a ponte window.HomeHQ (PR #4). Fora da moldura
     (PC, tablet) o tile mostra "Só na moldura" e não faz nada.
 
+    v3 (2026-12-18): paleta Grafite & Âmbar (main dash v5): desligado grafite, ligado âmbar.
     v2 (2026-12-18): o tile adapta-se a qualquer tamanho que lhe dês no SharpTools (1x1, 2x1, 1x2, 3x2...).
       Quando é largo, o ícone fica à esquerda e o texto à direita; tudo cresce com o espaço.
     v1 (2026-12-18): primeira versão.
@@ -23,9 +24,9 @@
 <style>
 html,body{margin:0;height:100%;overflow:hidden;font-family:Lato,Roboto,sans-serif;-webkit-user-select:none;user-select:none}
 #b{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
-   cursor:pointer;transition:background .3s,color .3s;background:#2b1610;color:rgba(255,255,255,.55)}
-#b.on{background:#e8590c;color:#fff}
-#b.na{background:#2b1610;color:rgba(255,255,255,.35);cursor:default}
+   cursor:pointer;transition:background .3s,color .3s;background:#191b1f;color:#8b9099}
+#b.on{background:linear-gradient(160deg,#FFC566,#FF8A3D);color:#24160a}
+#b.na{background:#191b1f;color:rgba(255,255,255,.35);cursor:default}
 /* Tudo é medido pelo lado mais curto do tile, por isso cresce e encolhe com o tamanho escolhido. */
 #i{width:38vmin;height:38vmin;flex:none}
 #txt{display:flex;flex-direction:column;align-items:center;text-align:center}

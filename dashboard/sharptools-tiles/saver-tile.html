@@ -1,0 +1,80 @@
+<!-- README
+    Tile "Screensaver" para a moldura (kiosk Home HQ).
+    Um toque mostra já o screensaver (hora, data e capa do Spotify). Um toque no screensaver fecha-o, como sempre.
+    Adapta-se a qualquer tamanho no SharpTools: quadrado ou alto = ícone por cima; largo = ícone à esquerda.
+    Paleta Grafite & Âmbar. Precisa do kiosk com window.HomeHQ.startSaver() (PR #7).
+    Fora da moldura (PC, tablet) mostra "Só na moldura". Se o screensaver estiver desligado no kiosk
+    (--ez saver false), mostra "Desligado no kiosk".
+
+    v1 (2026-12-18): primeira versão.
+-->
+<!-- Do not edit below -->
+<script type="application/json" id="tile-settings">
+{
+  "schema": "0.2.0",
+  "settings": [],
+  "name": "Screensaver moldura",
+  "dimensions": {"width": 2, "height": 1}
+}
+</script>
+<!-- Do not edit above -->
+<script src="https://cdn.sharptools.io/js/custom-tiles.js"></script>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;font-family:Inter,Lato,Roboto,sans-serif;-webkit-user-select:none;user-select:none}
+#b{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+   cursor:pointer;transition:background .25s,color .25s;background:#191b1f;color:#ECE9E4}
+#i{color:#FFB547;transition:color .25s}
+#b.go{background:linear-gradient(160deg,#FFC566,#FF8A3D);color:#24160a}
+#b.go #i{color:#24160a}
+#b.na{color:rgba(255,255,255,.35);cursor:default}
+#b.na #i{color:#8b9099}
+/* Tudo é medido pelo lado mais curto do tile, por isso cresce e encolhe com o tamanho escolhido. */
+#i{width:38vmin;height:38vmin;flex:none}
+#txt{display:flex;flex-direction:column;align-items:center;text-align:center}
+#t{margin-top:5vmin;font-size:13vmin;font-weight:700;letter-spacing:.02em;white-space:nowrap}
+#s{margin-top:1.5vmin;font-size:9.5vmin;color:#8b9099;white-space:nowrap}
+#b.go #s{color:#24160a;opacity:.8}
+/* Tile largo (2x1, 3x1, 3x2...): ícone à esquerda, texto à direita. */
+@media (min-aspect-ratio:3/2){
+  #b{flex-direction:row}
+  #i{width:min(52vmin,20vw);height:min(52vmin,20vw)}
+  #txt{align-items:flex-start;text-align:left;margin-left:min(7vmin,3vw)}
+  #t{margin-top:0;font-size:min(19vmin,7.5vw)}
+  #s{font-size:min(13vmin,5vw)}
+}
+</style>
+<div id="b" role="button">
+  <svg id="i" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <!-- relógio: o screensaver mostra a hora -->
+    <path d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z"/>
+  </svg>
+  <div id="txt"><div id="t">Screensaver</div><div id="s">…</div></div>
+</div>
+<script>
+(function(){
+  var b=document.getElementById('b'), s=document.getElementById('s');
+  // A ponte do kiosk aparece em cada frame; no PC ou no tablet não existe.
+  function bridge(){
+    try{ if(window.HomeHQ && window.HomeHQ.startSaver) return window.HomeHQ; }catch(e){}
+    try{ if(window.parent && window.parent.HomeHQ && window.parent.HomeHQ.startSaver) return window.parent.HomeHQ; }catch(e){}
+    return null;
+  }
+  function show(){
+    var k=bridge(), on=false;
+    if(k){ try{ on=k.isSaverOn(); }catch(e){} }
+    b.className = k && on ? '' : 'na';
+    s.textContent = !k ? 'Só na moldura' : on ? 'Iniciar' : 'Desligado no kiosk';
+  }
+  b.addEventListener('click', function(){
+    var k=bridge(); if(!k) return;
+    var ok=false; try{ ok=k.startSaver(); }catch(e){}
+    if(!ok){ show(); return; }
+    // Um clarão âmbar curto, para se ver que o toque contou.
+    b.className='go'; setTimeout(show, 800);
+  });
+  show();
+  setInterval(show, 5000);
+  document.addEventListener('visibilitychange', function(){ if(!document.hidden) show(); });
+  if(window.stio && stio.ready) stio.ready().catch(function(){});
+})();
+</script>
