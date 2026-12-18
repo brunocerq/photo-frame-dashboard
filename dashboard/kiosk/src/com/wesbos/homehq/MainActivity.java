@@ -74,7 +74,7 @@ import java.util.Map;
  *   dim_level is 1-255 (Android's brightness scale), dim_after is in seconds. --ez dim false turns it off.
  *   --ei dim_shade 0-95 also lays a black layer of that opacity (percent) over the page while dimmed,
  *   for panels whose backlight stops at a vendor minimum.
- *   A dashboard tile can turn it on or off too, through window.HomeHQ (see DimBridge).
+ *   A dashboard tile can turn it on or off too, through window.HomeHQ (see KioskBridge).
  * - Wi-Fi with a sign-in page (captive portal): when the dashboard can't load on Wi-Fi, the kiosk
  *   checks for one and shows it, so the terms can be accepted; then it returns to the dashboard.
  */
@@ -246,8 +246,8 @@ public class MainActivity extends Activity {
     s.setUseWideViewPort(true);
     s.setMediaPlaybackRequiresUserGesture(false);
     // Every page and frame (custom tiles run in iframes) sees this object, so it offers the dim
-    // switch and nothing else.
-    web.addJavascriptInterface(new DimBridge(), "HomeHQ");
+    // switch and the screensaver button and nothing else.
+    web.addJavascriptInterface(new KioskBridge(), "HomeHQ");
     // Keep navigation inside the kiosk. When the kiosk starts at boot before Wi-Fi is up, the
     // first load fails and would stay on the error page, so retry failed main-frame loads.
     // The offline screen covers WebView's error page until a load succeeds.
@@ -1115,11 +1115,27 @@ public class MainActivity extends Activity {
   }
 
   /**
-   * The dim switch for dashboard tiles: window.HomeHQ.isDimOn(), .setDim(true|false) and
-   * .toggleDim(). The choice is saved like --ez dim, so it lasts across restarts. These calls arrive
-   * on a WebView thread; the change itself runs on the main thread.
+   * What dashboard tiles can do through window.HomeHQ:
+   * - the dim switch: isDimOn(), setDim(true|false), toggleDim(). Saved like --ez dim, so it lasts
+   *   across restarts;
+   * - the screensaver button: isSaverOn() and startSaver(), which shows the screensaver now. It
+   *   needs the screensaver turned on (--ez saver true), because only then does a touch close it.
+   * These calls arrive on a WebView thread; changes run on the main thread.
    */
-  final class DimBridge {
+  final class KioskBridge {
+    @JavascriptInterface
+    public boolean isSaverOn() {
+      return getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(PREF_SAVER, false);
+    }
+
+    @JavascriptInterface
+    public boolean startSaver() {
+      if (!isSaverOn()) return false;
+      handler.post(MainActivity.this::showSaver);
+      Log.i(TAG, "Screensaver started by the page");
+      return true;
+    }
+
     @JavascriptInterface
     public boolean isDimOn() {
       return getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(PREF_DIM, false);
