@@ -29,6 +29,7 @@ import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.SslErrorHandler;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -73,6 +74,7 @@ import java.util.Map;
  *   dim_level is 1-255 (Android's brightness scale), dim_after is in seconds. --ez dim false turns it off.
  *   --ei dim_shade 0-95 also lays a black layer of that opacity (percent) over the page while dimmed,
  *   for panels whose backlight stops at a vendor minimum.
+ *   A dashboard tile can turn it on or off too, through window.HomeHQ (see DimBridge).
  * - Wi-Fi with a sign-in page (captive portal): when the dashboard can't load on Wi-Fi, the kiosk
  *   checks for one and shows it, so the terms can be accepted; then it returns to the dashboard.
  */
@@ -240,6 +242,9 @@ public class MainActivity extends Activity {
     s.setDomStorageEnabled(true);
     s.setUseWideViewPort(true);
     s.setMediaPlaybackRequiresUserGesture(false);
+    // Every page and frame (custom tiles run in iframes) sees this object, so it offers the dim
+    // switch and nothing else.
+    web.addJavascriptInterface(new DimBridge(), "HomeHQ");
     // Keep navigation inside the kiosk. When the kiosk starts at boot before Wi-Fi is up, the
     // first load fails and would stay on the error page, so retry failed main-frame loads.
     // The offline screen covers WebView's error page until a load succeeds.
@@ -1103,6 +1108,31 @@ public class MainActivity extends Activity {
       handler.removeCallbacks(dimNow);
       wakeTouch = false;
       wakeScreen();
+    }
+  }
+
+  /**
+   * The dim switch for dashboard tiles: window.HomeHQ.isDimOn(), .setDim(true|false) and
+   * .toggleDim(). The choice is saved like --ez dim, so it lasts across restarts. These calls arrive
+   * on a WebView thread; the change itself runs on the main thread.
+   */
+  final class DimBridge {
+    @JavascriptInterface
+    public boolean isDimOn() {
+      return getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(PREF_DIM, false);
+    }
+
+    @JavascriptInterface
+    public boolean setDim(boolean on) {
+      getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(PREF_DIM, on).apply();
+      handler.post(() -> applyDimFlag(null));
+      Log.i(TAG, "Dim when idle set " + (on ? "on" : "off") + " by the page");
+      return on;
+    }
+
+    @JavascriptInterface
+    public synchronized boolean toggleDim() {
+      return setDim(!isDimOn());
     }
   }
 

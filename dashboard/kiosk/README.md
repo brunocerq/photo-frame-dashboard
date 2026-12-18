@@ -48,6 +48,10 @@ Many panels stop the backlight at a vendor minimum, so low `dim_level` values al
 `--ei dim_shade <0-95>` also lays a black layer of that opacity (in percent) over the page while it
 is dimmed, which darkens it further (default 0, off).
 
+A dashboard tile can switch it too. The kiosk gives every page and frame a `window.HomeHQ` object
+with `isDimOn()`, `setDim(true|false)` and `toggleDim()`; the choice is saved like `--ez dim`. It
+offers only this switch, because any page or iframe in the WebView can call it.
+
 ## Clear a vendor boot animation that covers the kiosk
 
 Some frames keep a vendor boot animation on top of every window after Android has finished

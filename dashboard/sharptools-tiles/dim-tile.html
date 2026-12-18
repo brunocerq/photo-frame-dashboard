@@ -1,0 +1,77 @@
+<!-- README
+    Tile "Escurecer" para a moldura (kiosk Home HQ).
+    Um toque liga ou desliga o escurecimento automático do ecrã (dim ao fim de 15 s sem toques).
+    A escolha fica guardada no kiosk, como o "--ez dim", e continua depois de reiniciar.
+    Precisa do kiosk com a ponte window.HomeHQ (PR #4). Fora da moldura
+    (PC, tablet) o tile mostra "Só na moldura" e não faz nada.
+
+    v2 (2026-12-18): o tile adapta-se a qualquer tamanho que lhe dês no SharpTools (1x1, 2x1, 1x2, 3x2...).
+      Quando é largo, o ícone fica à esquerda e o texto à direita; tudo cresce com o espaço.
+    v1 (2026-12-18): primeira versão.
+-->
+<!-- Do not edit below -->
+<script type="application/json" id="tile-settings">
+{
+  "schema": "0.2.0",
+  "settings": [],
+  "name": "Escurecer moldura",
+  "dimensions": {"width": 2, "height": 1}
+}
+</script>
+<!-- Do not edit above -->
+<script src="https://cdn.sharptools.io/js/custom-tiles.js"></script>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;font-family:Lato,Roboto,sans-serif;-webkit-user-select:none;user-select:none}
+#b{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+   cursor:pointer;transition:background .3s,color .3s;background:#2b1610;color:rgba(255,255,255,.55)}
+#b.on{background:#e8590c;color:#fff}
+#b.na{background:#2b1610;color:rgba(255,255,255,.35);cursor:default}
+/* Tudo é medido pelo lado mais curto do tile, por isso cresce e encolhe com o tamanho escolhido. */
+#i{width:38vmin;height:38vmin;flex:none}
+#txt{display:flex;flex-direction:column;align-items:center;text-align:center}
+#t{margin-top:5vmin;font-size:13vmin;font-weight:700;letter-spacing:.02em;white-space:nowrap}
+#s{margin-top:1.5vmin;font-size:9.5vmin;opacity:.85;white-space:nowrap}
+/* Tile largo (2x1, 3x1, 3x2...): ícone à esquerda, texto à direita. */
+@media (min-aspect-ratio:3/2){
+  #b{flex-direction:row}
+  #i{width:min(52vmin,20vw);height:min(52vmin,20vw)}
+  #txt{align-items:flex-start;text-align:left;margin-left:min(7vmin,3vw)}
+  #t{margin-top:0;font-size:min(19vmin,7.5vw)}
+  #s{font-size:min(13vmin,5vw)}
+}
+#b:active{filter:brightness(1.15)}
+</style>
+<div id="b" role="button" aria-pressed="false">
+  <svg id="i" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <!-- lua: escurecer -->
+    <path d="M12 3c-4.97 0-9 4.03-9 9s4.03 9 9 9 9-4.03 9-9c0-.46-.04-.92-.1-1.36-.98 1.37-2.58 2.26-4.4 2.26-2.98 0-5.4-2.42-5.4-5.4 0-1.81.89-3.42 2.26-4.4-.44-.06-.9-.1-1.36-.1z"/>
+  </svg>
+  <div id="txt"><div id="t">Escurecer</div><div id="s">…</div></div>
+</div>
+<script>
+(function(){
+  var b=document.getElementById('b'), s=document.getElementById('s');
+  // A ponte do kiosk aparece em cada frame; no PC ou no tablet não existe.
+  function bridge(){
+    try{ if(window.HomeHQ && window.HomeHQ.toggleDim) return window.HomeHQ; }catch(e){}
+    try{ if(window.parent && window.parent.HomeHQ) return window.parent.HomeHQ; }catch(e){}
+    return null;
+  }
+  function show(on){
+    var k=bridge();
+    if(!k){ b.className='na'; s.textContent='Só na moldura'; b.setAttribute('aria-pressed','false'); return; }
+    if(on===undefined){ try{ on=k.isDimOn(); }catch(e){ on=false; } }
+    b.className=on?'on':''; s.textContent=on?'Ligado':'Desligado';
+    b.setAttribute('aria-pressed', on?'true':'false');
+  }
+  b.addEventListener('click', function(){
+    var k=bridge(); if(!k) return;
+    try{ show(k.toggleDim()); }catch(e){ show(); }
+  });
+  show();
+  // Acompanha mudanças feitas por fora (adb, outro tile).
+  setInterval(function(){ show(); }, 5000);
+  document.addEventListener('visibilitychange', function(){ if(!document.hidden) show(); });
+  if(window.stio && stio.ready) stio.ready().catch(function(){});
+})();
+</script>
