@@ -387,5 +387,6 @@ pictures from it replace the animated background while nothing plays, a new one 
 (`--ei wallpaper_every <seconds>`, at least 10). The server only has to answer `GET <base>list` with
 one file name per line and `GET <base><name>` with the picture. The kiosk shrinks each picture to
 the screen before showing it, so 4K or 10 MB files are fine. Pictures close to the screen's shape
-fill it; portraits show whole over a blurred copy. `router/wallpapers-nginx.conf` (with its two `.lua` files) is such a server
-for an OpenWrt/GL.iNet router whose nginx has Lua, serving a folder on a USB disk.
+fill it; portraits show whole over a blurred copy. The server for this frame (nginx + Lua on
+the GL.iNet Flint router, port 8099) lives in the router repo `brunocerq/router-monitoring`, under
+`flint/etc/nginx/conf.d/wallpapers.conf` and `flint/etc/nginx/wallpapers/`; change it there.
