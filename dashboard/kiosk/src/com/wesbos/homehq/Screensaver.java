@@ -5,6 +5,10 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Matrix;
+import android.graphics.PointF;
+import android.media.ExifInterface;
+import android.media.FaceDetector;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.util.Base64;
@@ -56,6 +60,9 @@ final class Screensaver {
   private volatile boolean playing;
   private volatile String wallBase;
   private volatile long wallEveryMs = 60000;
+  private volatile boolean wallFill = false;
+  /** Whether the last wallpaper fills the screen (passed to the page; pictures no longer drift). */
+  private volatile boolean lastFilled = true;
   private Thread waller;
   private final File cacheDir;
   private final int screenW, screenH;
@@ -87,6 +94,15 @@ final class Screensaver {
     accessToken = null;
   }
 
+  /**
+   * true: landscape and square pictures fill the screen, cropped around the faces it finds (or a
+   * little above the middle); false: only pictures close to the screen's shape fill it. Portraits
+   * always show whole.
+   */
+  void setWallFill(boolean fill) {
+    wallFill = fill;
+  }
+
   /** Base URL of the wallpaper server (ends with /), or null for the plain animated background. */
   void setWallpapers(String base, int everySeconds) {
     if (base != null && !base.isEmpty() && !base.endsWith("/")) base += "/";
@@ -107,8 +123,18 @@ final class Screensaver {
     }
   }
 
+  private volatile String theme = "";
+
+  /** Dashboard theme name: the animated background (and "colour only") uses its colours. */
+  void setTheme(String name) {
+    theme = name == null ? "" : name;
+    final String js = "setTheme(" + JSONObject.quote(theme) + ")";
+    view.post(() -> view.evaluateJavascript(js, null));
+  }
+
   void show() {
     if (showing) return;
+    view.evaluateJavascript("setTheme(" + JSONObject.quote(theme) + ")", null);
     showing = true;
     view.onResume();
     view.setVisibility(View.VISIBLE);
@@ -225,7 +251,7 @@ final class Screensaver {
         try {
           String data = nextWallpaper();
           if (data != null) {
-            final String js = "setWall(" + JSONObject.quote(data) + ")";
+            final String js = "setWall(" + JSONObject.quote(data) + "," + lastFilled + ")";
             view.post(() -> { if (showing) view.evaluateJavascript(js, null); });
           } else {
             wait = Math.min(wait, WALL_RETRY_MS);
@@ -289,7 +315,9 @@ final class Screensaver {
           out.write(buf, 0, n);
         }
       }
-      byte[] jpeg = render(file, screenW, screenH);
+      boolean[] filled = new boolean[1];
+      byte[] jpeg = render(file, screenW, screenH, wallFill, filled);
+      lastFilled = filled[0];
       return "data:image/jpeg;base64," + Base64.encodeToString(jpeg, Base64.NO_WRAP);
     } finally {
       file.delete();
@@ -297,35 +325,62 @@ final class Screensaver {
   }
 
   /**
-   * Scales a picture to the screen. Pictures close to the screen's shape fill it (cropping the
-   * edges); others, such as portraits, show whole over a blurred, darker copy of themselves.
+   * Scales a picture to the screen, turned upright by its EXIF orientation. A picture close to the
+   * screen's shape, or with fillAll any landscape or square one, fills the screen and the crop keeps
+   * the faces it finds (without faces, a little above the middle, where people and horizons usually
+   * are). Portraits, and with fillAll off other shapes, show whole over a blurred, darker copy.
+   * filled[0] tells which of the two it drew.
    */
-  static byte[] render(File file, int w, int h) throws IOException {
+  static byte[] render(File file, int w, int h, boolean fillAll, boolean[] filled) throws IOException {
+    int rotate = 0;
+    try {
+      switch (new ExifInterface(file.getPath()).getAttributeInt(
+          ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+        case ExifInterface.ORIENTATION_ROTATE_90: rotate = 90; break;
+        case ExifInterface.ORIENTATION_ROTATE_180: rotate = 180; break;
+        case ExifInterface.ORIENTATION_ROTATE_270: rotate = 270; break;
+        default: break;
+      }
+    } catch (IOException | RuntimeException e) {
+      // No readable EXIF: draw as stored.
+    }
     BitmapFactory.Options o = new BitmapFactory.Options();
     o.inJustDecodeBounds = true;
     BitmapFactory.decodeFile(file.getPath(), o);
     if (o.outWidth <= 0 || o.outHeight <= 0) throw new IOException("not a picture");
-    float ratio = (o.outWidth / (float) o.outHeight) / (w / (float) h);
-    boolean fill = ratio > 0.8f && ratio < 1.25f;
-    float scale = fill ? Math.max(w / (float) o.outWidth, h / (float) o.outHeight)
-        : Math.min(w / (float) o.outWidth, h / (float) o.outHeight);
+    boolean turned = rotate == 90 || rotate == 270;
+    int pw = turned ? o.outHeight : o.outWidth, ph = turned ? o.outWidth : o.outHeight;
+    float ratio = (pw / (float) ph) / (w / (float) h);
+    // Portraits always show whole: filling the screen with one would crop most of it away.
+    // Only 16:9 pictures (within 5 %) fill the screen unless fillAll asks for more.
+    boolean fill = (ratio > 0.95f && ratio < 1.05f) || (fillAll && pw >= ph);
+    float scale = fill ? Math.max(w / (float) pw, h / (float) ph)
+        : Math.min(w / (float) pw, h / (float) ph);
     int sample = 1;
     while (sample * 2 * scale <= 1f) sample *= 2;
     o = new BitmapFactory.Options();
     o.inSampleSize = sample;
     Bitmap src = BitmapFactory.decodeFile(file.getPath(), o);
     if (src == null) throw new IOException("not a picture");
+    if (rotate != 0) {
+      Matrix m = new Matrix();
+      m.postRotate(rotate);
+      Bitmap r = Bitmap.createBitmap(src, 0, 0, src.getWidth(), src.getHeight(), m, true);
+      if (r != src) src.recycle();
+      src = r;
+    }
     Bitmap out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
     Canvas canvas = new Canvas(out);
     Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
     int sw = src.getWidth(), sh = src.getHeight();
-    Rect crop = coverCrop(sw, sh, w, h);
+    filled[0] = fill;
     if (fill) {
-      canvas.drawBitmap(src, crop, new Rect(0, 0, w, h), paint);
+      canvas.drawBitmap(src, smartCrop(src, w, h), new Rect(0, 0, w, h), paint);
     } else {
       // Blur by shrinking a lot and stretching back with filtering.
       Bitmap tiny = Bitmap.createBitmap(32, Math.max(1, 32 * h / w), Bitmap.Config.ARGB_8888);
-      new Canvas(tiny).drawBitmap(src, crop, new Rect(0, 0, tiny.getWidth(), tiny.getHeight()), paint);
+      new Canvas(tiny).drawBitmap(src, coverCrop(sw, sh, w, h, 0.5f, 0.5f),
+          new Rect(0, 0, tiny.getWidth(), tiny.getHeight()), paint);
       canvas.drawBitmap(tiny, null, new Rect(0, 0, w, h), paint);
       tiny.recycle();
       canvas.drawColor(Color.argb(110, 0, 0, 0));
@@ -341,14 +396,56 @@ final class Screensaver {
     return bytes.toByteArray();
   }
 
-  /** The centred part of a sw×sh picture with the w:h shape. */
-  private static Rect coverCrop(int sw, int sh, int w, int h) {
+  /**
+   * The part of the picture with the screen's shape that keeps the faces Android finds in it. With
+   * no faces, the crop is centred across and sits a little above the middle (40 %) up and down.
+   */
+  private static Rect smartCrop(Bitmap src, int w, int h) {
+    int sw = src.getWidth(), sh = src.getHeight();
+    float fx = 0.5f, fy = 0.4f;
+    try {
+      // The face finder needs RGB_565 and an even width; a small copy is enough and quick.
+      int dw = Math.min(480, sw) & ~1;
+      int dh = Math.max(1, Math.round(sh * dw / (float) sw));
+      Bitmap small = Bitmap.createBitmap(dw, dh, Bitmap.Config.RGB_565);
+      new Canvas(small).drawBitmap(src, null, new Rect(0, 0, dw, dh),
+          new Paint(Paint.FILTER_BITMAP_FLAG));
+      FaceDetector.Face[] faces = new FaceDetector.Face[8];
+      int n = new FaceDetector(dw, dh, faces.length).findFaces(small, faces);
+      small.recycle();
+      float minX = 1, maxX = 0, minY = 1, maxY = 0;
+      PointF mid = new PointF();
+      int found = 0;
+      for (int i = 0; i < n; i++) {
+        if (faces[i] == null || faces[i].confidence() < 0.4f) continue;
+        faces[i].getMidPoint(mid);
+        float r = faces[i].eyesDistance() * 1.5f;
+        minX = Math.min(minX, (mid.x - r) / dw);
+        maxX = Math.max(maxX, (mid.x + r) / dw);
+        minY = Math.min(minY, (mid.y - r) / dh);
+        maxY = Math.max(maxY, (mid.y + r * 1.4f) / dh);  // keep the chin and some shoulders
+        found++;
+      }
+      if (found > 0) {
+        fx = (minX + maxX) / 2;
+        fy = (minY + maxY) / 2;
+      }
+    } catch (RuntimeException e) {
+      // Keep the default framing.
+    }
+    return coverCrop(sw, sh, w, h, fx, fy);
+  }
+
+  /** The part of a sw×sh picture with the w:h shape, centred as near (fx, fy) as it fits. */
+  private static Rect coverCrop(int sw, int sh, int w, int h, float fx, float fy) {
     if (sw * (long) h > sh * (long) w) {
       int cw = (int) (sh * (long) w / h);
-      return new Rect((sw - cw) / 2, 0, (sw - cw) / 2 + cw, sh);
+      int x = Math.max(0, Math.min(sw - cw, Math.round(fx * sw - cw / 2f)));
+      return new Rect(x, 0, x + cw, sh);
     }
     int ch = (int) (sw * (long) h / w);
-    return new Rect(0, (sh - ch) / 2, sw, (sh - ch) / 2 + ch);
+    int y = Math.max(0, Math.min(sh - ch, Math.round(fy * sh - ch / 2f)));
+    return new Rect(0, y, sw, y + ch);
   }
 
   private static HttpURLConnection open(String url) throws Exception {
@@ -371,16 +468,19 @@ final class Screensaver {
   private static final String HTML =
       "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n"
       + "<style>\n"
-      + "html,body{margin:0;height:100%;overflow:hidden;background:#2a0e08;font-family:Lato,Roboto,sans-serif}\n"
+      + "html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);font-family:Lato,Roboto,sans-serif;transition:background 1s}\n"
+      + "/* Colours of the dashboard theme (setTheme). Default: Grafite & Âmbar. */\n"
+      + ":root{--bg:#0d0e10;--c1:rgba(58,61,68,.9);--c2:rgba(40,42,48,.9);--c3:rgba(255,181,71,.16)}\n"
       + ".blob{position:absolute;border-radius:50%;will-change:transform}\n"
-      + ".b1{width:95vw;height:95vw;left:-30vw;top:-40vw;background:radial-gradient(circle,rgba(191,54,12,1) 0%,rgba(191,54,12,.5) 35%,rgba(191,54,12,0) 70%);animation:m1 38s ease-in-out infinite alternate}\n"
-      + ".b2{width:85vw;height:85vw;right:-25vw;bottom:-40vw;background:radial-gradient(circle,rgba(150,45,14,1) 0%,rgba(150,45,14,.5) 35%,rgba(150,45,14,0) 70%);animation:m2 46s ease-in-out infinite alternate}\n"
-      + ".b3{width:60vw;height:60vw;left:30vw;top:15vh;background:radial-gradient(circle,rgba(220,70,24,.7) 0%,rgba(220,70,24,.3) 35%,rgba(220,70,24,0) 70%);animation:m3 54s ease-in-out infinite alternate}\n"
+      + ".b1{width:95vw;height:95vw;left:-30vw;top:-40vw;background:radial-gradient(circle,var(--c1) 0%,transparent 70%);animation:m1 38s ease-in-out infinite alternate}\n"
+      + ".b2{width:85vw;height:85vw;right:-25vw;bottom:-40vw;background:radial-gradient(circle,var(--c2) 0%,transparent 70%);animation:m2 46s ease-in-out infinite alternate}\n"
+      + ".b3{width:60vw;height:60vw;left:30vw;top:15vh;background:radial-gradient(circle,var(--c3) 0%,transparent 70%);animation:m3 54s ease-in-out infinite alternate}\n"
       + "@keyframes m1{to{transform:translate(30vw,25vh) scale(1.15)}}\n"
       + "@keyframes m2{to{transform:translate(-35vw,-20vh) scale(.9)}}\n"
       + "@keyframes m3{to{transform:translate(-25vw,-15vh) scale(1.3)}}\n"
-      + ".wall{position:absolute;inset:0;background-size:cover;background-position:center;opacity:0;transition:opacity 2.5s}\n"
+      + ".wall{position:absolute;inset:0;overflow:hidden;opacity:0}\n"
       + ".wall.on{opacity:1}\n"
+      + ".wall .g{position:absolute;inset:0;background-size:cover;background-position:center;will-change:transform}\n"
       + "body.walls .blob{display:none}\n"
       + "#art{position:absolute;inset:-1%;background-size:cover;background-position:center;filter:blur(3px) brightness(.75);opacity:0;transition:opacity 2s}\n"
       + "body.playing #art{opacity:1}\n"
@@ -395,7 +495,7 @@ final class Screensaver {
       + "#track{margin-top:2vh;font-size:3.6vh;color:rgba(255,255,255,.7);max-width:80vw;overflow:hidden;text-overflow:ellipsis;display:none}\n"
       + "body.playing #track{display:block}\n"
       + "</style></head><body>\n"
-      + "<div class=\"blob b1\"></div><div class=\"blob b2\"></div><div class=\"blob b3\"></div><div class=\"wall\" id=\"wa\"></div><div class=\"wall\" id=\"wb\"></div><div id=\"art\"></div><div id=\"shade\"></div>\n"
+      + "<div class=\"blob b1\"></div><div class=\"blob b2\"></div><div class=\"blob b3\"></div><div class=\"wall\" id=\"wa\"><div class=\"g\"></div></div><div class=\"wall\" id=\"wb\"><div class=\"g\"></div></div><div id=\"art\"></div><div id=\"shade\"></div>\n"
       + "<div id=\"clock\"><div id=\"time\"></div><div id=\"date\"></div><div id=\"track\"></div></div>\n"
       + "<script>\n"
       + "var t=document.getElementById('time'),d=document.getElementById('date'),c=document.getElementById('clock'),a=document.getElementById('art'),k=document.getElementById('track');\n"
@@ -408,13 +508,33 @@ final class Screensaver {
       + " a.style.backgroundImage='url(\"'+img.replace(/\"/g,'%22')+'\")';\n"
       + " k.textContent='\\u266A '+title+(artist?' \\u2013 '+artist:'');\n"
       + " document.body.classList.add('playing')}\n"
-      + "var wl=[document.getElementById('wa'),document.getElementById('wb')],wi=0;\n"
-      + "function setWall(src){\n"
-      + " if(!src){wl[0].className=wl[1].className='wall';document.body.classList.remove('walls');return}\n"
-      + " var im=new Image();im.onload=function(){var n=wl[wi^1],o=wl[wi];\n"
-      + "  n.style.backgroundImage='url(\"'+src+'\")';a.parentNode.insertBefore(n,a);void n.offsetWidth;n.className='wall on';wi^=1;\n"
-      + "  setTimeout(function(){if(o!==wl[wi])o.className='wall'},2700);\n"
+      + "var wl=[document.getElementById('wa'),document.getElementById('wb')],wi=0,fxLast=-1,shown=false;\n"
+      + "function stop(e){if(e.getAnimations)e.getAnimations().forEach(function(x){x.cancel()})}\n"
+      + "function R(a,b){return a+Math.random()*(b-a)}\n"
+      + "// Transitions between pictures (n = new, on top; o = old, underneath). Only opacity, transform and\n"
+      + "// clip-path, which the GPU animates smoothly even on a small frame.\n"
+      + "var FX=[\n"
+      + " function(n){n.animate([{opacity:0},{opacity:1}],{duration:3500,easing:'ease-in-out'})},\n"
+      + " function(n){n.animate([{opacity:0,transform:'scale(1.18)'},{opacity:1,transform:'scale(1)'}],{duration:3000,easing:'cubic-bezier(.2,.7,.2,1)'})},\n"
+      + " function(n){var x=R(20,80)+'% ',y=R(25,75)+'%';n.animate([{clipPath:'circle(0% at '+x+y+')'},{clipPath:'circle(150% at '+x+y+')'}],{duration:3200,easing:'cubic-bezier(.55,.05,.35,1)'})},\n"
+      + " function(n){var r=Math.random()<.5;n.animate(r?[{clipPath:'polygon(0 0,0% 0,-45% 100%,0 100%)'},{clipPath:'polygon(0 0,145% 0,100% 100%,0 100%)'}]\n"
+      + "   :[{clipPath:'polygon(100% 0,100% 0,145% 100%,100% 100%)'},{clipPath:'polygon(100% 0,-45% 0,0% 100%,100% 100%)'}],{duration:2800,easing:'cubic-bezier(.65,0,.35,1)'})},\n"
+      + " function(n){n.animate([{clipPath:'inset(0 50% 0 50%)',opacity:.6},{clipPath:'inset(0 0% 0 0%)',opacity:1}],{duration:2600,easing:'cubic-bezier(.65,0,.35,1)'})},\n"
+      + " function(n,o){var d=Math.random()<.5?1:-1,e={duration:2600,easing:'cubic-bezier(.65,0,.35,1)'};\n"
+      + "   n.animate([{transform:'translateX('+(100*d)+'%)'},{transform:'translateX(0)'}],e);\n"
+      + "   o.animate([{transform:'translateX(0)',opacity:1},{transform:'translateX('+(-35*d)+'%)',opacity:.3}],{duration:2600,easing:e.easing,fill:'forwards'})}\n"
+      + "];\n"
+      + "function setWall(src,move){\n"
+      + " if(!src){wl.forEach(function(w){stop(w);stop(w.firstChild);w.className='wall'});shown=false;document.body.classList.remove('walls');return}\n"
+      + " var im=new Image();im.onload=function(){var n=wl[wi^1],o=wl[wi],g=n.firstChild;\n"
+      + "  stop(n);stop(g);g.style.backgroundImage='url(\"'+src+'\")';a.parentNode.insertBefore(n,a);n.className='wall on';\n"
+      + "  g.style.transform='none';\n"
+      + "  var i=0;if(shown){do{i=Math.floor(Math.random()*FX.length)}while(i===fxLast&&FX.length>1)}\n"
+      + "  fxLast=i;FX[i](n,o);shown=true;wi^=1;\n"
+      + "  setTimeout(function(){if(o!==wl[wi]){stop(o);stop(o.firstChild);o.className='wall'}},3800);\n"
       + "  document.body.classList.add('walls')};im.src=src}\n"
+      + "var THEMES={grafite:{bg:'#0d0e10',c1:'rgba(58,61,68,.9)',c2:'rgba(40,42,48,.9)',c3:'rgba(255,181,71,.16)'}};\n"
+      + "function setTheme(n){var t=THEMES[n]||THEMES.grafite,r=document.documentElement.style;for(var k in t)r.setProperty('--'+k,t[k])}\n"
       + "tick();setInterval(tick,1000);setInterval(drift,60000);\n"
       + "</script></body></html>\n"
       + "\n";

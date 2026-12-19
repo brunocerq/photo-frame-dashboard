@@ -99,6 +99,8 @@ public class MainActivity extends Activity {
   static final String PREF_WALLPAPER_EVERY = "wallpaper_every";  // seconds per wallpaper
   static final int DEFAULT_WALLPAPER_EVERY_S = 60;
   static final int DEFAULT_SAVER_AFTER_MIN = 5;
+  static final String PREF_THEME = "theme";  // dashboard theme name, set on <html data-hq-theme>
+  static final String PREF_WALL_FILL = "wall_fill";  // true: landscape and square wallpapers fill the screen (default false)
   static final long EXIT_HOLD_MS = 1500;
   static final int CANCEL_POINTER_IDS = 10; // touch ids 0-9
   static final long RETRY_MS = 5000;
@@ -121,6 +123,11 @@ public class MainActivity extends Activity {
   static final long CLOCK_JUMP_MS = 10 * 60 * 1000;
 
   private WebView web;
+  private FrameLayout root;
+  /** Dashboards opened over the main one (HomeHQ.openOverlay), kept alive by id, newest last. */
+  private final java.util.LinkedHashMap<String, WebView> overlays = new java.util.LinkedHashMap<>();
+  private WebView shownOverlay;
+  static final int MAX_OVERLAYS = 3;
   private Button menuButton;
   private View dimShade;
   private Thread bootanimThread;
@@ -247,7 +254,7 @@ public class MainActivity extends Activity {
     s.setMediaPlaybackRequiresUserGesture(false);
     // Every page and frame (custom tiles run in iframes) sees this object, so it offers the dim
     // switch and the screensaver button and nothing else.
-    web.addJavascriptInterface(new KioskBridge(), "HomeHQ");
+    web.addJavascriptInterface(new KioskBridge(false), "HomeHQ");
     // Keep navigation inside the kiosk. When the kiosk starts at boot before Wi-Fi is up, the
     // first load fails and would stay on the error page, so retry failed main-frame loads.
     // The offline screen covers WebView's error page until a load succeeds.
@@ -271,6 +278,7 @@ public class MainActivity extends Activity {
 
       @Override
       public void onPageFinished(WebView view, String url) {
+        applyTheme();
         if (!pageFailed && !retryPending) {
           offline.setVisibility(View.GONE);
           handler.removeCallbacks(stall);
@@ -352,7 +360,7 @@ public class MainActivity extends Activity {
     column.setOrientation(LinearLayout.VERTICAL);
     column.addView(buildPortalBar());
     column.addView(web, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
-    FrameLayout root = new FrameLayout(this);
+    root = new FrameLayout(this);
     root.addView(column);
     root.addView(buildOffline());
     menuButton = new Button(this);
@@ -398,7 +406,7 @@ public class MainActivity extends Activity {
     super.onResume();
     resumed = true;
     web.resumeTimers();
-    web.onResume();
+    if (saver == null || !saver.isShowing()) current().onResume();
     NavigationService.setDashboardVisible(true);
     scheduleDim();
     scheduleSaver();
@@ -419,13 +427,14 @@ public class MainActivity extends Activity {
     cancelExit();
     // pauseTimers affects every WebView in this app process. Native retries need pausing too.
     web.onPause();
+    if (shownOverlay != null) shownOverlay.onPause();
     web.pauseTimers();
     handler.removeCallbacks(retry);
     handler.removeCallbacks(stall);
     handler.removeCallbacks(portalCheck);
     handler.removeCallbacks(dimNow);
     handler.removeCallbacks(saverNow);
-    if (saver != null) saver.hide();
+    if (saver != null) hideSaver();
     NavigationService.setDashboardVisible(false);
     super.onPause();
   }
@@ -1011,7 +1020,7 @@ public class MainActivity extends Activity {
       if (action == MotionEvent.ACTION_DOWN && saver.isShowing()) {
         // A touch on the screensaver only closes it (and wakes a dimmed screen).
         saverTouch = true;
-        saver.hide();
+        hideSaver();
         if (dimmed) wakeScreen();
       }
       if (saverTouch) {
@@ -1119,10 +1128,42 @@ public class MainActivity extends Activity {
    * - the dim switch: isDimOn(), setDim(true|false), toggleDim(). Saved like --ez dim, so it lasts
    *   across restarts;
    * - the screensaver button: isSaverOn() and startSaver(), which shows the screensaver now. It
-   *   needs the screensaver turned on (--ez saver true), because only then does a touch close it.
+   *   needs the screensaver turned on (--ez saver true), because only then does a touch close it;
+   * - a settings tile: getSettings() (JSON), setSetting(key, value), getTheme() and reloadPage().
    * These calls arrive on a WebView thread; changes run on the main thread.
    */
   final class KioskBridge {
+    private final boolean inOverlay;
+
+    KioskBridge(boolean inOverlay) {
+      this.inOverlay = inOverlay;
+    }
+
+    /**
+     * Opens a SharpTools dashboard (its id or its /dashboard/view/ address) over the main one,
+     * which stays loaded behind, so going back is instant instead of rebuilding it. The opened
+     * dashboard also stays loaded (up to MAX_OVERLAYS), so opening it again is instant too.
+     */
+    @JavascriptInterface
+    public boolean openOverlay(String dash) {
+      final String id = dashboardId(dash);
+      if (id == null) return false;
+      handler.post(() -> showOverlay(id));
+      return true;
+    }
+
+    /** Back to the main dashboard. */
+    @JavascriptInterface
+    public void closeOverlay() {
+      handler.post(MainActivity.this::closeOverlay);
+    }
+
+    /** Whether this page is a dashboard opened with openOverlay. */
+    @JavascriptInterface
+    public boolean isOverlay() {
+      return inOverlay;
+    }
+
     @JavascriptInterface
     public boolean isSaverOn() {
       return getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(PREF_SAVER, false);
@@ -1153,6 +1194,204 @@ public class MainActivity extends Activity {
     public synchronized boolean toggleDim() {
       return setDim(!isDimOn());
     }
+
+    /** The settings a settings tile can show, as JSON. The Spotify token is never included. */
+    @JavascriptInterface
+    public String getSettings() {
+      android.content.SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+      try {
+        return new org.json.JSONObject()
+            .put("dim", p.getBoolean(PREF_DIM, false))
+            .put("dim_after", p.getInt(PREF_DIM_AFTER, DEFAULT_DIM_AFTER_S))
+            .put("dim_level", p.getInt(PREF_DIM_LEVEL, DEFAULT_DIM_LEVEL))
+            .put("saver", p.getBoolean(PREF_SAVER, false))
+            .put("saver_after_s", p.getInt(PREF_SAVER_AFTER_S, DEFAULT_SAVER_AFTER_MIN * 60))
+            .put("wallpapers", p.getString(PREF_WALLPAPERS, ""))
+            .put("wallpaper_every", p.getInt(PREF_WALLPAPER_EVERY, DEFAULT_WALLPAPER_EVERY_S))
+            .put("wall_fill", p.getBoolean(PREF_WALL_FILL, false))
+            .put("theme", getTheme())
+            .toString();
+      } catch (org.json.JSONException e) {
+        return "{}";
+      }
+    }
+
+    @JavascriptInterface
+    public String getTheme() {
+      return getSharedPreferences(PREFS, MODE_PRIVATE).getString(PREF_THEME, "");
+    }
+
+    /**
+     * Changes one setting, with the same limits as the am start extras, and applies it at once.
+     * Returns false for an unknown key or a value out of shape. The wallpaper server must be on the
+     * home network, because the bridge is visible to every frame of the page.
+     */
+    @JavascriptInterface
+    public boolean setSetting(String key, String value) {
+      if (key == null || value == null) return false;
+      android.content.SharedPreferences.Editor e = getSharedPreferences(PREFS, MODE_PRIVATE).edit();
+      try {
+        switch (key) {
+          case PREF_DIM:
+            e.putBoolean(PREF_DIM, Boolean.parseBoolean(value)).apply();
+            handler.post(() -> applyDimFlag(null));
+            break;
+          case PREF_DIM_AFTER:
+            e.putInt(PREF_DIM_AFTER, clamp(value, 3, 3600)).apply();
+            handler.post(() -> applyDimFlag(null));
+            break;
+          case PREF_DIM_LEVEL:
+            e.putInt(PREF_DIM_LEVEL, clamp(value, 1, 255)).apply();
+            handler.post(() -> applyDimFlag(null));
+            break;
+          case PREF_SAVER:
+            e.putBoolean(PREF_SAVER, Boolean.parseBoolean(value)).apply();
+            handler.post(() -> applySaverFlag(null));
+            break;
+          case PREF_SAVER_AFTER_S:
+            e.putInt(PREF_SAVER_AFTER_S, clamp(value, 30, 14400)).apply();
+            handler.post(() -> applySaverFlag(null));
+            break;
+          case PREF_WALL_FILL:
+            e.putBoolean(PREF_WALL_FILL, Boolean.parseBoolean(value)).apply();
+            handler.post(() -> applySaverFlag(null));
+            break;
+          case PREF_WALLPAPER_EVERY:
+            e.putInt(PREF_WALLPAPER_EVERY, clamp(value, 10, 86400)).apply();
+            handler.post(() -> applySaverFlag(null));
+            break;
+          case PREF_WALLPAPERS:
+            if (value.isEmpty()) e.remove(PREF_WALLPAPERS);
+            else if (value.matches("http://192\\.168\\.\\d{1,3}\\.\\d{1,3}(:\\d{1,5})?/[A-Za-z0-9._~/-]*")) {
+              e.putString(PREF_WALLPAPERS, value.endsWith("/") ? value : value + "/");
+            } else return false;
+            e.apply();
+            handler.post(() -> applySaverFlag(null));
+            break;
+          case PREF_THEME:
+            if (!value.matches("[a-z0-9-]{0,24}")) return false;
+            e.putString(PREF_THEME, value).apply();
+            handler.post(MainActivity.this::applyTheme);
+            break;
+          default:
+            return false;
+        }
+      } catch (NumberFormatException ex) {
+        return false;
+      }
+      Log.i(TAG, "Setting " + key + " changed by the page");
+      return true;
+    }
+
+    /** Reloads the dashboard, for a settings tile's "reload" button. */
+    @JavascriptInterface
+    public void reloadPage() {
+      handler.post(() -> current().reload());
+    }
+  }
+
+  private static int clamp(String value, int min, int max) {
+    return Math.max(min, Math.min(max, Integer.parseInt(value.trim())));
+  }
+
+  /**
+   * Puts the saved theme on the page as <html data-hq-theme="name">, which the dashboard's Custom
+   * CSS reads, and tells custom tiles (iframes) with a message {hqTheme: name}. Tiles can also ask
+   * HomeHQ.getTheme() when they start. SharpTools changes dashboards without reloading, so the
+   * attribute set once stays on the page.
+   */
+  void applyTheme() {
+    if (web == null) return;
+    String t = getSharedPreferences(PREFS, MODE_PRIVATE).getString(PREF_THEME, "");
+    if (!t.matches("[a-z0-9-]{0,24}")) t = "";
+    if (saver != null) saver.setTheme(t);
+    applyThemeTo(web, t);
+    for (WebView w : overlays.values()) applyThemeTo(w, t);
+  }
+
+  private void applyThemeTo(WebView w, String t) {
+    w.evaluateJavascript("(function(t){var h=document.documentElement;"
+        + "if(t)h.setAttribute('data-hq-theme',t);else h.removeAttribute('data-hq-theme');"
+        + "var f=document.querySelectorAll('iframe');for(var i=0;i<f.length;i++){"
+        + "try{f[i].contentWindow.postMessage({hqTheme:t},'*');}catch(e){}}})('" + t + "')", null);
+  }
+
+  /** The dashboard on screen: an overlay, or the main one. */
+  private WebView current() {
+    return shownOverlay != null ? shownOverlay : web;
+  }
+
+  /** A SharpTools dashboard id from an id or a .../dashboard/view/<id> address, or null. */
+  static String dashboardId(String v) {
+    if (v == null) return null;
+    v = v.trim();
+    java.util.regex.Matcher m = java.util.regex.Pattern
+        .compile("^(?:https://sharptools\\.io)?/?(?:dashboard/view/)?([A-Za-z0-9]{8,40})/?(?:[?#].*)?$").matcher(v);
+    return m.matches() ? m.group(1) : null;
+  }
+
+  private void showOverlay(String id) {
+    WebView w = overlays.remove(id);
+    if (w == null) {
+      w = new WebView(this);
+      WebSettings s = w.getSettings();
+      s.setJavaScriptEnabled(true);
+      s.setDomStorageEnabled(true);
+      s.setUseWideViewPort(true);
+      s.setMediaPlaybackRequiresUserGesture(false);
+      w.addJavascriptInterface(new KioskBridge(true), "HomeHQ");
+      w.setWebViewClient(new WebViewClient() {
+        @Override
+        public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
+          return localAsset(req.getUrl());
+        }
+
+        @Override
+        public void onPageFinished(WebView view, String url) {
+          applyThemeTo(view, getSharedPreferences(PREFS, MODE_PRIVATE).getString(PREF_THEME, ""));
+        }
+
+        @Override
+        public void onReceivedSslError(WebView view, SslErrorHandler h, SslError error) {
+          h.cancel(); // never bypass a certificate error
+        }
+      });
+      w.setBackgroundColor(Color.BLACK);
+      w.setVisibility(View.INVISIBLE);
+      root.addView(w, 1, new FrameLayout.LayoutParams(
+          FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+      w.loadUrl("https://sharptools.io/dashboard/view/" + id + "?kiosk=true");
+      Log.i(TAG, "Overlay " + id + " loading");
+    }
+    overlays.put(id, w);
+    while (overlays.size() > MAX_OVERLAYS) {
+      String eldest = overlays.keySet().iterator().next();
+      WebView old = overlays.remove(eldest);
+      if (old == shownOverlay) shownOverlay = null;
+      root.removeView(old);
+      old.destroy();
+    }
+    if (shownOverlay != null && shownOverlay != w) {
+      shownOverlay.setVisibility(View.INVISIBLE);
+      shownOverlay.onPause();
+    }
+    cancelPageTouches();
+    shownOverlay = w;
+    if (saver != null && saver.isShowing()) return; // shown when the screensaver closes
+    w.setVisibility(View.VISIBLE);
+    if (resumed) w.onResume();
+    web.setVisibility(View.INVISIBLE);
+    web.onPause();
+  }
+
+  private void closeOverlay() {
+    if (shownOverlay == null) return;
+    shownOverlay.setVisibility(View.INVISIBLE);
+    shownOverlay.onPause();
+    shownOverlay = null;
+    if (saver != null && saver.isShowing()) return;
+    web.setVisibility(View.VISIBLE);
+    if (resumed) web.onResume();
   }
 
   /** Saved screensaver settings: on/off, idle minutes, and the Spotify refresh token for covers. */
@@ -1178,6 +1417,7 @@ public class MainActivity extends Activity {
         if (url == null || url.isEmpty()) edit.remove(PREF_WALLPAPERS);
         else edit.putString(PREF_WALLPAPERS, url);
       }
+      if (intent.hasExtra(PREF_WALL_FILL)) edit.putBoolean(PREF_WALL_FILL, intent.getBooleanExtra(PREF_WALL_FILL, false));
       if (intent.hasExtra(PREF_WALLPAPER_EVERY)) {
         edit.putInt(PREF_WALLPAPER_EVERY, Math.max(10, Math.min(86400,
             intent.getIntExtra(PREF_WALLPAPER_EVERY, DEFAULT_WALLPAPER_EVERY_S))));
@@ -1190,6 +1430,7 @@ public class MainActivity extends Activity {
     saver.setRefreshToken(token);
     String walls = prefs.getString(PREF_WALLPAPERS, null);
     int wallEvery = prefs.getInt(PREF_WALLPAPER_EVERY, DEFAULT_WALLPAPER_EVERY_S);
+    saver.setWallFill(prefs.getBoolean(PREF_WALL_FILL, false));
     saver.setWallpapers(walls, wallEvery);
     // Never log the token itself.
     Log.i(TAG, "Screensaver " + (saverEnabled ? "on (after " + saverAfterMs / 1000 + " s, Spotify "
@@ -1200,7 +1441,7 @@ public class MainActivity extends Activity {
     } else {
       handler.removeCallbacks(saverNow);
       saverTouch = false;
-      saver.hide();
+      hideSaver();
     }
   }
 
@@ -1213,6 +1454,18 @@ public class MainActivity extends Activity {
     if (!saverEnabled || !resumed) return;
     cancelPageTouches();
     saver.show();
+    // The dashboard behind the screensaver needn't draw: hide and pause it so it stops animating
+    // (its scripts keep running, so device states stay current). Saves CPU and heat.
+    current().setVisibility(View.INVISIBLE);
+    current().onPause();
+  }
+
+  /** Closes the screensaver and brings the dashboard back. */
+  private void hideSaver() {
+    if (!saver.isShowing()) return;
+    saver.hide();
+    current().setVisibility(View.VISIBLE);
+    if (resumed) current().onResume();
   }
 
   private void scheduleDim() {
@@ -1303,6 +1556,7 @@ public class MainActivity extends Activity {
 
   @Override
   public void onBackPressed() {
-    if (web.canGoBack()) web.goBack();
+    if (shownOverlay != null) closeOverlay();
+    else if (web.canGoBack()) web.goBack();
   }
 }

@@ -49,13 +49,39 @@ Many panels stop the backlight at a vendor minimum, so low `dim_level` values al
 is dimmed, which darkens it further (default 0, off).
 
 A dashboard tile can switch it too. The kiosk gives every page and frame a `window.HomeHQ` object
-with `isDimOn()`, `setDim(true|false)` and `toggleDim()`; the choice is saved like `--ez dim`. It
-offers only this switch and the screensaver button below, because any page or iframe in the WebView
-can call it.
+with `isDimOn()`, `setDim(true|false)` and `toggleDim()`; the choice is saved like `--ez dim`. Any
+page or iframe in the WebView can call it, so it offers only these switches, the screensaver button
+and the settings below, never the Spotify token.
 
 A tile can also start the screensaver at once with `window.HomeHQ.startSaver()` (and check
 `isSaverOn()`). It works only while the screensaver is turned on (`--ez saver true`), since only then
 does a touch close it.
+
+### Settings from a dashboard tile
+
+A settings tile can read and change the kiosk's settings without adb:
+
+- `HomeHQ.getSettings()` returns JSON: `dim`, `dim_after`, `dim_level`, `saver`, `saver_after_s`,
+  `wallpapers`, `wallpaper_every`, `wall_fill` and `theme` (never the Spotify token).
+- `HomeHQ.setSetting(key, value)` changes one of those keys (value as text, e.g. `"30"`, `"true"`)
+  with the same limits as the `am start` extras, saves it and applies it at once. It returns false for
+  an unknown key or a bad value. `wallpapers` must be an `http://192.168.x.x` address (or `""` to turn
+  wallpapers off), because the bridge is visible to every frame of the page.
+- `HomeHQ.reloadPage()` reloads the dashboard.
+- `HomeHQ.openOverlay(idOrUrl)` opens another SharpTools dashboard (its id or
+  `https://sharptools.io/dashboard/view/<id>`) in a second WebView over the main one, which stays
+  loaded behind (hidden and paused). `HomeHQ.closeOverlay()` goes back to the main dashboard at once,
+  without SharpTools rebuilding it, and `HomeHQ.isOverlay()` tells a tile which of the two it is in.
+  Up to three opened dashboards stay loaded, so opening one again is instant too. On a slow frame,
+  going back to the main dashboard took about 7 s with SharpTools' own navigation.
+
+`theme` is a short name (`a-z`, `0-9`, `-`). After each page load, and whenever it changes, the kiosk
+sets it on the page as `<html data-hq-theme="name">` so the dashboard's Custom CSS can switch colours
+with `html[data-hq-theme="name"] { ... }`, and posts `{hqTheme: "name"}` to every iframe so custom
+tiles can follow (they can also ask `HomeHQ.getTheme()` when they start). An empty name removes the
+attribute and the CSS default applies. The screensaver's animated background (shown with no
+wallpaper server, or before the first picture) uses the theme's colours too; the theme names it knows
+are in `Screensaver.HTML` (`THEMES`), and an unknown name gets Grafite & Âmbar.
 
 ## Clear a vendor boot animation that covers the kiosk
 
@@ -391,7 +417,11 @@ With a wallpaper server (`--es wallpapers http://192.168.8.1:8099/`, empty to cl
 pictures from it replace the animated background while nothing plays, a new one every minute
 (`--ei wallpaper_every <seconds>`, at least 10). The server only has to answer `GET <base>list` with
 one file name per line and `GET <base><name>` with the picture. The kiosk shrinks each picture to
-the screen before showing it, so 4K or 10 MB files are fine. Pictures close to the screen's shape
-fill it; portraits show whole over a blurred copy. The server for this frame (nginx + Lua on
+the screen before showing it, so 4K or 10 MB files are fine, and turns phone photos upright by their
+EXIF orientation. Pictures with the screen's shape (16:9, within 5 %) fill it; others show whole over a blurred
+copy. With `--ez wall_fill true` (or the settings tile) landscape and square pictures fill the screen
+too: the crop keeps the faces Android's face finder sees, or sits a little above the middle when
+there are none. Portraits always show whole. Pictures stay still (a slow zoom kept the GPU busy and the frame hot), and they change with a
+transition picked at random: fade, zoom, circle, diagonal wipe, curtain or slide. The server for this frame (nginx + Lua on
 the GL.iNet Flint router, port 8099) lives in the router repo `brunocerq/router-monitoring`, under
 `flint/etc/nginx/conf.d/wallpapers.conf` and `flint/etc/nginx/wallpapers/`; change it there.

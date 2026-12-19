@@ -1,0 +1,71 @@
+<!-- README
+    Tile "Atalho Definições" para a coluna da esquerda do principal (kiosk Home HQ).
+    Na moldura abre o dashboard Definições numa janela por cima do principal (HomeHQ.openOverlay),
+    que fica carregado por trás: voltar com o botão Início das Definições é imediato.
+    Fora da moldura (PC, tablet) navega para o dashboard pelo SharpTools, como um atalho normal.
+    Aspeto igual aos atalhos da coluna (Grafite & Âmbar): título em maiúsculas por cima, ícone por baixo.
+
+    v2 (2026-12-19): já vem com o dashboard Definições do Bruno (fpcKIBz43XNASlqT4ld0).
+    v1 (2026-12-19): primeira versão.
+-->
+<!-- Do not edit below -->
+<script type="application/json" id="tile-settings">
+{
+  "schema": "0.2.0",
+  "settings": [
+    {"type": "STRING", "label": "Dashboard das Definições (URL ou ID)", "name": "dash", "default": "fpcKIBz43XNASlqT4ld0"},
+    {"type": "STRING", "label": "Título", "name": "title", "default": "DEFINIÇÕES"}
+  ],
+  "name": "Atalho Definições",
+  "dimensions": {"width": 1, "height": 1}
+}
+</script>
+<!-- Do not edit above -->
+<script src="https://cdn.sharptools.io/js/custom-tiles/0.2.2/stio.js"></script>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#191b1f;color:#ECE9E4;
+  font-family:Inter,Lato,Roboto,sans-serif;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+#b{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:space-evenly;cursor:pointer;transition:background .2s}
+#t{font-size:15vmin;font-weight:700;text-transform:uppercase;letter-spacing:0;white-space:nowrap;max-width:94%;overflow:hidden;text-overflow:ellipsis}
+#i{width:46vmin;height:46vmin;fill:currentColor;opacity:.55}
+#b.go{background:linear-gradient(160deg,#FFC566,#FF8A3D);color:#1a1006}
+#b.go #i{opacity:1}
+</style>
+<div id="b" role="button">
+  <div id="t">DEFINIÇÕES</div>
+  <svg id="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.48.48 0 0 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"/></svg>
+</div>
+<script>
+(function(){
+  var dash = 'fpcKIBz43XNASlqT4ld0';
+  var b = document.getElementById('b');
+  function kiosk(){
+    try{ if(window.HomeHQ && window.HomeHQ.openOverlay) return window.HomeHQ; }catch(e){}
+    try{ if(window.parent && window.parent.HomeHQ && window.parent.HomeHQ.openOverlay) return window.parent.HomeHQ; }catch(e){}
+    return null;
+  }
+  function dashPath(v){
+    v = String(v || '').trim(); if(!v) return null;
+    var m = v.match(/^https?:\/\/[^\/]+(\/[^?#]*)/); if(m) return m[1];
+    if(v.charAt(0) === '/') return v.split('?')[0];
+    return '/dashboard/view/' + v;
+  }
+  b.addEventListener('click', function(){
+    if(!dash) return;
+    b.className = 'go'; setTimeout(function(){ b.className = ''; }, 350);
+    var k = kiosk();
+    try{ if(k && k.openOverlay(dash)) return; }catch(e){}
+    var path = dashPath(dash); if(!path) return;
+    var msg = {action:'navigate', route:{path:path}};
+    try{ window.top.postMessage(msg, '*'); }catch(e){}
+    try{ if(window.parent !== window.top) window.parent.postMessage(msg, '*'); }catch(e){}
+  });
+  if(window.stio && stio.ready){
+    stio.ready(function(data){
+      var s = (data && data.settings) || {};
+      dash = String(s.dash || dash).trim();
+      if(s.title) document.getElementById('t').textContent = String(s.title);
+    });
+  }
+})();
+</script>

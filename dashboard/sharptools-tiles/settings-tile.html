@@ -1,0 +1,286 @@
+<!-- README
+    Tile "Definições" para a moldura (kiosk Home HQ).
+    Muda as definições do kiosk sem adb: escurecer em repouso, screensaver, pasta de fundo do
+    screensaver (genérica ou fotos pessoais) e tema do dashboard. Cada toque grava logo no kiosk.
+    Pensado para um dashboard próprio "Definições", com este tile a ocupar o ecrã todo.
+    Precisa do kiosk com HomeHQ.getSettings() / setSetting() (PR "settings").
+    Fora da moldura (PC, tablet) mostra valores de exemplo e não grava nada.
+    O botão casa volta ao dashboard principal pela navegação interna do SharpTools (sem recarregar).
+
+    v7 (2026-12-19): na moldura, aberto por cima do principal (atalho "Definições" v1), o botão Início
+      fecha esta janela e volta logo ao principal, sem o voltar a montar.
+    v6 (2026-12-19): "Mostrar inteiras" passa a ser o padrão (também no kiosk) e aparece primeiro.
+    v5 (2026-12-19): textos da opção das fotos escolhidos pelo Bruno: "Fotos que não são 16:9" com "Ampliar até encher" / "Mostrar inteiras", e nota sobre as fotos ao alto.
+    v4 (2026-12-19): o cartão Tema passa para a coluna da esquerda, por baixo do Escurecer (cabia mal e ficava cortado em baixo); sem os cartões vazios "Em breve".
+    v3 (2026-12-19): "Enquadrar fotos" passa a "Horizontais: Preencher o ecrã / Inteiras". As fotos ao alto aparecem sempre inteiras sobre o fundo desfocado.
+    v2 (2026-12-19): opção "Enquadrar fotos" (preencher o ecrã com recorte inteligente, ou inteiras). Precisa do kiosk com wall_fill.
+    v1 (2026-12-19): primeira versão. Só o tema Grafite & Âmbar; os outros entram quando forem escolhidos.
+-->
+<!-- Do not edit below -->
+<script type="application/json" id="tile-settings">
+{
+  "schema": "0.2.0",
+  "settings": [
+    {"type": "STRING", "label": "Pasta genérica (servidor de wallpapers)", "name": "genericUrl", "default": "http://192.168.8.1:8099/"},
+    {"type": "STRING", "label": "Pasta de fotos pessoais (servidor)", "name": "personalUrl", "default": "http://192.168.8.1:8098/"},
+    {"type": "STRING", "label": "Dashboard principal (URL ou ID, botão casa)", "name": "mainDashUrl", "default": "xa7ollWEtulDvQgnVo8z"}
+  ],
+  "name": "Definições moldura",
+  "dimensions": {"width": 6, "height": 4}
+}
+</script>
+<!-- Do not edit above -->
+<script src="https://cdn.sharptools.io/js/custom-tiles/0.2.2/stio.js"></script>
+<style>
+/* Cores do tema (as mesmas variáveis do Custom CSS v7). O tema vem do kiosk. */
+:root{--hq-bg:#0d0e10;--hq-tile:#191b1f;--hq-tile2:#1e2025;--hq-border:rgba(255,255,255,.06);
+  --hq-text:#ECE9E4;--hq-muted:#8b9099;--hq-accent:#FFB547;--hq-on:linear-gradient(160deg,#FFC566,#FF8A3D);--hq-on-text:#1a1006}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--hq-bg);color:var(--hq-text);
+  font-family:Inter,Lato,Roboto,sans-serif;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+/* Tudo em em: o tamanho base acompanha o tile. */
+body{font-size:min(1.55vw,2.6vh)}
+#app{position:absolute;inset:0;display:flex;flex-direction:column;padding:1.4em 1.6em;box-sizing:border-box;gap:1.1em}
+header{display:flex;align-items:center;gap:1em}
+h1{margin:0;font-size:1.9em;font-weight:300;letter-spacing:.02em;flex:1}
+h1 b{font-weight:700;color:var(--hq-accent)}
+#note{font-size:.85em;color:var(--hq-muted)}
+.btn{display:inline-flex;align-items:center;gap:.45em;padding:.6em 1em;border-radius:.8em;background:var(--hq-tile);
+  border:1px solid var(--hq-border);color:var(--hq-text);font-size:.95em;font-weight:600;cursor:pointer}
+.btn svg{width:1.4em;height:1.4em;fill:currentColor}
+.btn:active,.flash{background:var(--hq-on)!important;color:var(--hq-on-text)!important}
+main{flex:1;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:auto 1fr;grid-template-areas:'dim saver' 'theme saver';gap:1.1em;min-height:0}
+#c-dim{grid-area:dim}#c-saver{grid-area:saver}#c-theme{grid-area:theme}
+.hint{font-size:.75em;color:var(--hq-muted)}
+.more{font-size:.8em;color:var(--hq-muted);align-self:center}
+.card{background:var(--hq-tile);border:1px solid var(--hq-border);border-radius:1.1em;padding:1.1em 1.3em;
+  display:flex;flex-direction:column;gap:.85em;min-height:0}
+.head{display:flex;align-items:center;gap:.7em}
+.head svg{width:1.6em;height:1.6em;fill:var(--hq-accent);flex:none}
+.head h2{margin:0;font-size:1.15em;font-weight:700;flex:1}
+.row{display:flex;flex-direction:column;gap:.4em}
+.lbl{font-size:.72em;letter-spacing:.14em;text-transform:uppercase;color:var(--hq-muted)}
+.seg{display:flex;gap:.35em;flex-wrap:wrap}
+.seg button{flex:1 1 0;min-width:3.2em;padding:.55em .3em;border:0;border-radius:.65em;background:var(--hq-tile2);
+  color:var(--hq-text);font:inherit;font-size:.92em;font-weight:600;cursor:pointer;white-space:nowrap}
+.seg button.on{background:var(--hq-on);color:var(--hq-on-text);font-weight:700}
+/* interruptor */
+.sw{width:3.2em;height:1.8em;border-radius:1em;background:var(--hq-tile2);position:relative;cursor:pointer;flex:none;transition:background .2s}
+.sw::after{content:"";position:absolute;top:.2em;left:.2em;width:1.4em;height:1.4em;border-radius:50%;background:var(--hq-muted);transition:left .2s,background .2s}
+.sw.on{background:var(--hq-on)}
+.sw.on::after{left:1.6em;background:var(--hq-on-text)}
+.off .row{opacity:.35;pointer-events:none}
+.themes{display:grid;grid-template-columns:repeat(auto-fill,minmax(7.5em,1fr));gap:.6em}
+.theme{border-radius:.8em;padding:.55em;background:var(--hq-tile2);border:2px solid transparent;cursor:pointer;display:flex;flex-direction:column;gap:.45em}
+.theme.on{border-color:var(--hq-accent)}
+.theme .pv{height:2.6em;border-radius:.5em;display:flex;gap:.3em;padding:.35em;box-sizing:border-box}
+.theme .pv i{flex:1;border-radius:.3em}
+.theme span{font-size:.82em;font-weight:600;text-align:center}
+.theme.soon{opacity:.4;cursor:default}
+.demo .seg button,.demo .sw,.demo .theme{cursor:default}
+</style>
+
+<div id="app">
+  <header>
+    <h1>Definições <b>moldura</b></h1>
+    <span id="note"></span>
+    <span class="btn" id="reload" role="button"><svg viewBox="0 0 24 24"><path d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>Recarregar</span>
+    <span class="btn" id="home" role="button"><svg viewBox="0 0 24 24"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>Início</span>
+  </header>
+  <main>
+    <section class="card" id="c-dim">
+      <div class="head">
+        <svg viewBox="0 0 24 24"><path d="M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zm0 8V9a3 3 0 0 1 0 6zM2 13h2a1 1 0 0 0 0-2H2a1 1 0 0 0 0 2zm18 0h2a1 1 0 0 0 0-2h-2a1 1 0 0 0 0 2zM11 2v2a1 1 0 0 0 2 0V2a1 1 0 0 0-2 0zm0 18v2a1 1 0 0 0 2 0v-2a1 1 0 0 0-2 0zM5.99 4.58a1 1 0 0 0-1.41 1.41l1.06 1.06a1 1 0 0 0 1.41-1.41L5.99 4.58zm12.37 12.37a1 1 0 0 0-1.41 1.41l1.06 1.06a1 1 0 0 0 1.41-1.41l-1.06-1.06zm1.06-10.96a1 1 0 0 0-1.41-1.41l-1.06 1.06a1 1 0 0 0 1.41 1.41l1.06-1.06zM7.05 18.36a1 1 0 0 0-1.41-1.41l-1.06 1.06a1 1 0 0 0 1.41 1.41l1.06-1.06z"/></svg>
+        <h2>Escurecer em repouso</h2><div class="sw" data-key="dim"></div>
+      </div>
+      <div class="row"><span class="lbl">Ao fim de</span>
+        <div class="seg" data-key="dim_after" data-opts="10:10 s,15:15 s,30:30 s,60:1 min,120:2 min,300:5 min"></div></div>
+      <div class="row"><span class="lbl">Brilho em repouso</span>
+        <div class="seg" data-key="dim_level" data-opts="5:Mínimo,20:Baixo,40:Médio,80:Alto"></div></div>
+    </section>
+
+    <section class="card" id="c-saver">
+      <div class="head">
+        <svg viewBox="0 0 24 24"><path d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z"/></svg>
+        <h2>Screensaver</h2><div class="sw" data-key="saver"></div>
+      </div>
+      <div class="row"><span class="lbl">Ao fim de</span>
+        <div class="seg" data-key="saver_after_s" data-opts="60:1 min,120:2 min,300:5 min,600:10 min,900:15 min,1800:30 min"></div></div>
+      <div class="row"><span class="lbl">Fundo quando nada toca</span>
+        <div class="seg" data-key="wallpapers" id="walls"></div></div>
+      <div class="row"><span class="lbl">Fotos que não são 16:9</span>
+        <div class="seg" data-key="wall_fill" data-opts="0:Mostrar inteiras,1:Ampliar até encher"></div>
+        <span class="hint">As fotos ao alto aparecem sempre inteiras.</span></div>
+      <div class="row"><span class="lbl">Muda de imagem a cada</span>
+        <div class="seg" data-key="wallpaper_every" data-opts="30:30 s,60:1 min,120:2 min,300:5 min,600:10 min"></div></div>
+    </section>
+
+    <section class="card" id="c-theme">
+      <div class="head">
+        <svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 0 0 0 18c.83 0 1.5-.67 1.5-1.5 0-.39-.15-.74-.39-1.01-.23-.26-.38-.61-.38-.99 0-.83.67-1.5 1.5-1.5H16a5 5 0 0 0 5-5c0-4.42-4.03-8-9-8zm-5.5 9a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm3-4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm3 4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z"/></svg>
+        <h2>Tema do dashboard</h2>
+      </div>
+      <div class="themes" id="themes"></div>
+    </section>
+  </main>
+</div>
+
+<script>
+(function(){
+  // Temas: o nome tem de ser igual ao html[data-hq-theme="..."] do Custom CSS.
+  // "" = sem tema escolhido = o padrão do CSS (Grafite & Âmbar).
+  var THEMES = [
+    {id:'grafite', name:'Grafite & Âmbar', c:{'--hq-bg':'#0d0e10','--hq-tile':'#191b1f','--hq-tile2':'#1e2025',
+      '--hq-border':'rgba(255,255,255,.06)','--hq-text':'#ECE9E4','--hq-muted':'#8b9099','--hq-accent':'#FFB547',
+      '--hq-on':'linear-gradient(160deg,#FFC566,#FF8A3D)','--hq-on-text':'#1a1006'}}
+  ];
+  var SOON = 1; // nota "mais temas em breve" até haver mais temas
+
+  var cfg = {genericUrl:'http://192.168.8.1:8099/', personalUrl:'http://192.168.8.1:8098/', mainDashUrl:'xa7ollWEtulDvQgnVo8z'};
+  var DEMO = {dim:true, dim_after:15, dim_level:20, saver:true, saver_after_s:300,
+              wallpapers:'http://192.168.8.1:8099/', wallpaper_every:60, wall_fill:false, theme:''};
+  var app = document.getElementById('app');
+  var state = {};
+
+  function bridge(){
+    try{ if(window.HomeHQ && window.HomeHQ.setSetting) return window.HomeHQ; }catch(e){}
+    try{ if(window.parent && window.parent.HomeHQ && window.parent.HomeHQ.setSetting) return window.parent.HomeHQ; }catch(e){}
+    return null;
+  }
+  function load(){
+    var k = bridge();
+    if(!k){ state = JSON.parse(JSON.stringify(DEMO)); return false; }
+    try{ state = JSON.parse(k.getSettings()); }catch(e){ state = {}; }
+    return true;
+  }
+  function set(key, val){
+    var k = bridge();
+    if(!k) return false;
+    var ok = false;
+    try{ ok = k.setSetting(key, String(val)); }catch(e){}
+    if(ok) state[key] = val;
+    return ok;
+  }
+
+  // Botões de escolha: data-opts="valor:texto,..."
+  function wallOpts(){
+    return [[cfg.genericUrl,'Genérica'],[cfg.personalUrl,'Fotos pessoais'],['','Só cor']];
+  }
+  function buildSeg(el){
+    var opts = el.id === 'walls' ? wallOpts() : el.getAttribute('data-opts').split(',').map(function(p){
+      var i = p.indexOf(':'); return [Number(p.slice(0,i)), p.slice(i+1)];
+    });
+    el.innerHTML = '';
+    opts.forEach(function(o){
+      var b = document.createElement('button');
+      b.textContent = o[1]; b._v = o[0];
+      b.addEventListener('click', function(){
+        var key = el.getAttribute('data-key'), val = key === 'wall_fill' ? (o[0] === 1) : o[0];
+        if(set(key, val)) paint();
+      });
+      el.appendChild(b);
+    });
+  }
+  function same(a,b){ return String(a).replace(/\/$/,'') === String(b).replace(/\/$/,''); }
+
+  function buildThemes(){
+    var box = document.getElementById('themes'); box.innerHTML = '';
+    THEMES.forEach(function(t){
+      var d = document.createElement('div'); d.className = 'theme'; d._id = t.id;
+      d.innerHTML = '<div class="pv" style="background:'+t.c['--hq-bg']+'"><i style="background:'+t.c['--hq-tile']+'"></i>'
+        + '<i style="background:'+t.c['--hq-on']+'"></i><i style="background:'+t.c['--hq-tile']+'"></i></div><span></span>';
+      d.querySelector('span').textContent = t.name;
+      d.addEventListener('click', function(){ if(set('theme', t.id)) { applyTheme(t.id); paint(); } });
+      box.appendChild(d);
+    });
+    if(SOON){
+      var s = document.createElement('div'); s.className = 'more';
+      s.textContent = 'Mais temas em breve';
+      box.appendChild(s);
+    }
+  }
+
+  function applyTheme(id){
+    var t = THEMES.filter(function(x){ return x.id === id; })[0] || THEMES[0];
+    for(var k in t.c) document.documentElement.style.setProperty(k, t.c[k]);
+  }
+
+  function paint(){
+    Array.prototype.forEach.call(document.querySelectorAll('.sw'), function(sw){
+      var on = !!state[sw.getAttribute('data-key')];
+      sw.classList.toggle('on', on);
+      sw.closest('.card').classList.toggle('off', !on);
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('.seg'), function(seg){
+      var v = state[seg.getAttribute('data-key')];
+      var any = false;
+      Array.prototype.forEach.call(seg.children, function(b){
+        var on = seg.id === 'walls' ? same(b._v, v || '') : Number(b._v) === Number(v === true ? 1 : v === false ? 0 : v);
+        b.classList.toggle('on', on); any = any || on;
+      });
+    });
+    var cur = state.theme || 'grafite';
+    Array.prototype.forEach.call(document.querySelectorAll('.theme'), function(d){ d.classList.toggle('on', d._id === cur); });
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll('.sw'), function(sw){
+    sw.addEventListener('click', function(){
+      var key = sw.getAttribute('data-key');
+      if(set(key, !state[key])) paint();
+    });
+  });
+
+  // Navegação interna do SharpTools (sem recarregar), como na meteorologia v10.
+  function dashPath(v){
+    v = String(v || '').trim(); if(!v) return null;
+    var m = v.match(/^https?:\/\/[^\/]+(\/[^?#]*)/); if(m) return m[1];
+    if(v.charAt(0) === '/') return v.split('?')[0];
+    return '/dashboard/view/' + v;
+  }
+  function flash(el){ el.classList.add('flash'); setTimeout(function(){ el.classList.remove('flash'); }, 400); }
+  document.getElementById('home').addEventListener('click', function(){
+    flash(this);
+    var k = bridge();
+    try{ if(k && k.isOverlay && k.isOverlay()){ k.closeOverlay(); return; } }catch(e){}
+    var path = dashPath(cfg.mainDashUrl); if(!path) return;
+    var msg = {action:'navigate', route:{path:path}};
+    try{ window.top.postMessage(msg, '*'); }catch(e){}
+    try{ if(window.parent !== window.top) window.parent.postMessage(msg, '*'); }catch(e){}
+  });
+  document.getElementById('reload').addEventListener('click', function(){
+    flash(this);
+    var k = bridge();
+    if(k && k.reloadPage){ try{ k.reloadPage(); }catch(e){} }
+    else { try{ window.top.location.reload(); }catch(e){ location.reload(); } }
+  });
+
+  // O kiosk avisa os tiles quando o tema muda.
+  window.addEventListener('message', function(ev){
+    var d = ev.data;
+    if(d && typeof d === 'object' && typeof d.hqTheme === 'string'){ state.theme = d.hqTheme; applyTheme(d.hqTheme); paint(); }
+  });
+
+  function refresh(){
+    var live = load();
+    app.classList.toggle('demo', !live);
+    document.getElementById('note').textContent = live ? '' : 'Só na moldura · valores de exemplo';
+    applyTheme(state.theme);
+    paint();
+  }
+
+  function start(){
+    Array.prototype.forEach.call(document.querySelectorAll('.seg'), buildSeg);
+    buildThemes();
+    refresh();
+  }
+
+  start();
+  document.addEventListener('visibilitychange', function(){ if(!document.hidden) refresh(); });
+  if(window.stio && stio.ready){
+    stio.ready(function(data){
+      var s = (data && data.settings) || {};
+      ['genericUrl','personalUrl','mainDashUrl'].forEach(function(k){ if(s[k]) cfg[k] = String(s[k]).trim(); });
+      start();
+    });
+  }
+})();
+</script>
