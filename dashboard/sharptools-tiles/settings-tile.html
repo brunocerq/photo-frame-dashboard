@@ -7,6 +7,8 @@
     Fora da moldura (PC, tablet) mostra valores de exemplo e não grava nada.
     O botão casa volta ao dashboard principal pela navegação interna do SharpTools (sem recarregar).
 
+    v5 (2026-12-19): textos da opção das fotos escolhidos pelo Bruno: "Fotos que não são 16:9" com "Ampliar até encher" / "Mostrar inteiras", e nota sobre as fotos ao alto.
+    v4 (2026-12-19): o cartão Tema passa para a coluna da esquerda, por baixo do Escurecer (cabia mal e ficava cortado em baixo); sem os cartões vazios "Em breve".
     v3 (2026-12-19): "Enquadrar fotos" passa a "Horizontais: Preencher o ecrã / Inteiras". As fotos ao alto aparecem sempre inteiras sobre o fundo desfocado.
     v2 (2026-12-19): opção "Enquadrar fotos" (preencher o ecrã com recorte inteligente, ou inteiras). Precisa do kiosk com wall_fill.
     v1 (2026-12-19): primeira versão. Só o tema Grafite & Âmbar; os outros entram quando forem escolhidos.
@@ -43,7 +45,10 @@ h1 b{font-weight:700;color:var(--hq-accent)}
   border:1px solid var(--hq-border);color:var(--hq-text);font-size:.95em;font-weight:600;cursor:pointer}
 .btn svg{width:1.4em;height:1.4em;fill:currentColor}
 .btn:active,.flash{background:var(--hq-on)!important;color:var(--hq-on-text)!important}
-main{flex:1;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:auto 1fr;gap:1.1em;min-height:0}
+main{flex:1;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:auto 1fr;grid-template-areas:'dim saver' 'theme saver';gap:1.1em;min-height:0}
+#c-dim{grid-area:dim}#c-saver{grid-area:saver}#c-theme{grid-area:theme}
+.hint{font-size:.75em;color:var(--hq-muted)}
+.more{font-size:.8em;color:var(--hq-muted);align-self:center}
 .card{background:var(--hq-tile);border:1px solid var(--hq-border);border-radius:1.1em;padding:1.1em 1.3em;
   display:flex;flex-direction:column;gap:.85em;min-height:0}
 .head{display:flex;align-items:center;gap:.7em}
@@ -99,13 +104,14 @@ main{flex:1;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:auto 1
         <div class="seg" data-key="saver_after_s" data-opts="60:1 min,120:2 min,300:5 min,600:10 min,900:15 min,1800:30 min"></div></div>
       <div class="row"><span class="lbl">Fundo quando nada toca</span>
         <div class="seg" data-key="wallpapers" id="walls"></div></div>
-      <div class="row"><span class="lbl">Fotos horizontais e quadradas (ao alto ficam sempre inteiras)</span>
-        <div class="seg" data-key="wall_fill" data-opts="1:Preencher o ecrã,0:Inteiras"></div></div>
+      <div class="row"><span class="lbl">Fotos que não são 16:9</span>
+        <div class="seg" data-key="wall_fill" data-opts="1:Ampliar até encher,0:Mostrar inteiras"></div>
+        <span class="hint">As fotos ao alto aparecem sempre inteiras.</span></div>
       <div class="row"><span class="lbl">Muda de imagem a cada</span>
         <div class="seg" data-key="wallpaper_every" data-opts="30:30 s,60:1 min,120:2 min,300:5 min,600:10 min"></div></div>
     </section>
 
-    <section class="card" id="c-theme" style="grid-column:1 / span 2">
+    <section class="card" id="c-theme">
       <div class="head">
         <svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 0 0 0 18c.83 0 1.5-.67 1.5-1.5 0-.39-.15-.74-.39-1.01-.23-.26-.38-.61-.38-.99 0-.83.67-1.5 1.5-1.5H16a5 5 0 0 0 5-5c0-4.42-4.03-8-9-8zm-5.5 9a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm3-4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm3 4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z"/></svg>
         <h2>Tema do dashboard</h2>
@@ -124,7 +130,7 @@ main{flex:1;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:auto 1
       '--hq-border':'rgba(255,255,255,.06)','--hq-text':'#ECE9E4','--hq-muted':'#8b9099','--hq-accent':'#FFB547',
       '--hq-on':'linear-gradient(160deg,#FFC566,#FF8A3D)','--hq-on-text':'#1a1006'}}
   ];
-  var SOON = 3; // cartões "em breve" até haver mais temas
+  var SOON = 1; // nota "mais temas em breve" até haver mais temas
 
   var cfg = {genericUrl:'http://192.168.8.1:8099/', personalUrl:'http://192.168.8.1:8098/', mainDashUrl:'xa7ollWEtulDvQgnVo8z'};
   var DEMO = {dim:true, dim_after:15, dim_level:20, saver:true, saver_after_s:300,
@@ -183,9 +189,9 @@ main{flex:1;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:auto 1
       d.addEventListener('click', function(){ if(set('theme', t.id)) { applyTheme(t.id); paint(); } });
       box.appendChild(d);
     });
-    for(var i=0;i<SOON;i++){
-      var s = document.createElement('div'); s.className = 'theme soon';
-      s.innerHTML = '<div class="pv" style="background:#222"></div><span>Em breve</span>';
+    if(SOON){
+      var s = document.createElement('div'); s.className = 'more';
+      s.textContent = 'Mais temas em breve';
       box.appendChild(s);
     }
   }
