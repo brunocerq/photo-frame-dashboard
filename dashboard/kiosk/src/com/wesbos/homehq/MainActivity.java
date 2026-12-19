@@ -99,6 +99,7 @@ public class MainActivity extends Activity {
   static final String PREF_WALLPAPER_EVERY = "wallpaper_every";  // seconds per wallpaper
   static final int DEFAULT_WALLPAPER_EVERY_S = 60;
   static final int DEFAULT_SAVER_AFTER_MIN = 5;
+  static final String PREF_THEME = "theme";  // dashboard theme name, set on <html data-hq-theme>
   static final long EXIT_HOLD_MS = 1500;
   static final int CANCEL_POINTER_IDS = 10; // touch ids 0-9
   static final long RETRY_MS = 5000;
@@ -271,6 +272,7 @@ public class MainActivity extends Activity {
 
       @Override
       public void onPageFinished(WebView view, String url) {
+        applyTheme();
         if (!pageFailed && !retryPending) {
           offline.setVisibility(View.GONE);
           handler.removeCallbacks(stall);
@@ -1119,7 +1121,8 @@ public class MainActivity extends Activity {
    * - the dim switch: isDimOn(), setDim(true|false), toggleDim(). Saved like --ez dim, so it lasts
    *   across restarts;
    * - the screensaver button: isSaverOn() and startSaver(), which shows the screensaver now. It
-   *   needs the screensaver turned on (--ez saver true), because only then does a touch close it.
+   *   needs the screensaver turned on (--ez saver true), because only then does a touch close it;
+   * - a settings tile: getSettings() (JSON), setSetting(key, value), getTheme() and reloadPage().
    * These calls arrive on a WebView thread; changes run on the main thread.
    */
   final class KioskBridge {
@@ -1153,6 +1156,115 @@ public class MainActivity extends Activity {
     public synchronized boolean toggleDim() {
       return setDim(!isDimOn());
     }
+
+    /** The settings a settings tile can show, as JSON. The Spotify token is never included. */
+    @JavascriptInterface
+    public String getSettings() {
+      android.content.SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+      try {
+        return new org.json.JSONObject()
+            .put("dim", p.getBoolean(PREF_DIM, false))
+            .put("dim_after", p.getInt(PREF_DIM_AFTER, DEFAULT_DIM_AFTER_S))
+            .put("dim_level", p.getInt(PREF_DIM_LEVEL, DEFAULT_DIM_LEVEL))
+            .put("saver", p.getBoolean(PREF_SAVER, false))
+            .put("saver_after_s", p.getInt(PREF_SAVER_AFTER_S, DEFAULT_SAVER_AFTER_MIN * 60))
+            .put("wallpapers", p.getString(PREF_WALLPAPERS, ""))
+            .put("wallpaper_every", p.getInt(PREF_WALLPAPER_EVERY, DEFAULT_WALLPAPER_EVERY_S))
+            .put("theme", getTheme())
+            .toString();
+      } catch (org.json.JSONException e) {
+        return "{}";
+      }
+    }
+
+    @JavascriptInterface
+    public String getTheme() {
+      return getSharedPreferences(PREFS, MODE_PRIVATE).getString(PREF_THEME, "");
+    }
+
+    /**
+     * Changes one setting, with the same limits as the am start extras, and applies it at once.
+     * Returns false for an unknown key or a value out of shape. The wallpaper server must be on the
+     * home network, because the bridge is visible to every frame of the page.
+     */
+    @JavascriptInterface
+    public boolean setSetting(String key, String value) {
+      if (key == null || value == null) return false;
+      android.content.SharedPreferences.Editor e = getSharedPreferences(PREFS, MODE_PRIVATE).edit();
+      try {
+        switch (key) {
+          case PREF_DIM:
+            e.putBoolean(PREF_DIM, Boolean.parseBoolean(value)).apply();
+            handler.post(() -> applyDimFlag(null));
+            break;
+          case PREF_DIM_AFTER:
+            e.putInt(PREF_DIM_AFTER, clamp(value, 3, 3600)).apply();
+            handler.post(() -> applyDimFlag(null));
+            break;
+          case PREF_DIM_LEVEL:
+            e.putInt(PREF_DIM_LEVEL, clamp(value, 1, 255)).apply();
+            handler.post(() -> applyDimFlag(null));
+            break;
+          case PREF_SAVER:
+            e.putBoolean(PREF_SAVER, Boolean.parseBoolean(value)).apply();
+            handler.post(() -> applySaverFlag(null));
+            break;
+          case PREF_SAVER_AFTER_S:
+            e.putInt(PREF_SAVER_AFTER_S, clamp(value, 30, 14400)).apply();
+            handler.post(() -> applySaverFlag(null));
+            break;
+          case PREF_WALLPAPER_EVERY:
+            e.putInt(PREF_WALLPAPER_EVERY, clamp(value, 10, 86400)).apply();
+            handler.post(() -> applySaverFlag(null));
+            break;
+          case PREF_WALLPAPERS:
+            if (value.isEmpty()) e.remove(PREF_WALLPAPERS);
+            else if (value.matches("http://192\\.168\\.\\d{1,3}\\.\\d{1,3}(:\\d{1,5})?/[A-Za-z0-9._~/-]*")) {
+              e.putString(PREF_WALLPAPERS, value.endsWith("/") ? value : value + "/");
+            } else return false;
+            e.apply();
+            handler.post(() -> applySaverFlag(null));
+            break;
+          case PREF_THEME:
+            if (!value.matches("[a-z0-9-]{0,24}")) return false;
+            e.putString(PREF_THEME, value).apply();
+            handler.post(MainActivity.this::applyTheme);
+            break;
+          default:
+            return false;
+        }
+      } catch (NumberFormatException ex) {
+        return false;
+      }
+      Log.i(TAG, "Setting " + key + " changed by the page");
+      return true;
+    }
+
+    /** Reloads the dashboard, for a settings tile's "reload" button. */
+    @JavascriptInterface
+    public void reloadPage() {
+      handler.post(() -> web.reload());
+    }
+  }
+
+  private static int clamp(String value, int min, int max) {
+    return Math.max(min, Math.min(max, Integer.parseInt(value.trim())));
+  }
+
+  /**
+   * Puts the saved theme on the page as <html data-hq-theme="name">, which the dashboard's Custom
+   * CSS reads, and tells custom tiles (iframes) with a message {hqTheme: name}. Tiles can also ask
+   * HomeHQ.getTheme() when they start. SharpTools changes dashboards without reloading, so the
+   * attribute set once stays on the page.
+   */
+  void applyTheme() {
+    if (web == null) return;
+    String t = getSharedPreferences(PREFS, MODE_PRIVATE).getString(PREF_THEME, "");
+    if (!t.matches("[a-z0-9-]{0,24}")) t = "";
+    web.evaluateJavascript("(function(t){var h=document.documentElement;"
+        + "if(t)h.setAttribute('data-hq-theme',t);else h.removeAttribute('data-hq-theme');"
+        + "var f=document.querySelectorAll('iframe');for(var i=0;i<f.length;i++){"
+        + "try{f[i].contentWindow.postMessage({hqTheme:t},'*');}catch(e){}}})('" + t + "')", null);
   }
 
   /** Saved screensaver settings: on/off, idle minutes, and the Spotify refresh token for covers. */

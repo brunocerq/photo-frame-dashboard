@@ -49,13 +49,31 @@ Many panels stop the backlight at a vendor minimum, so low `dim_level` values al
 is dimmed, which darkens it further (default 0, off).
 
 A dashboard tile can switch it too. The kiosk gives every page and frame a `window.HomeHQ` object
-with `isDimOn()`, `setDim(true|false)` and `toggleDim()`; the choice is saved like `--ez dim`. It
-offers only this switch and the screensaver button below, because any page or iframe in the WebView
-can call it.
+with `isDimOn()`, `setDim(true|false)` and `toggleDim()`; the choice is saved like `--ez dim`. Any
+page or iframe in the WebView can call it, so it offers only these switches, the screensaver button
+and the settings below, never the Spotify token.
 
 A tile can also start the screensaver at once with `window.HomeHQ.startSaver()` (and check
 `isSaverOn()`). It works only while the screensaver is turned on (`--ez saver true`), since only then
 does a touch close it.
+
+### Settings from a dashboard tile
+
+A settings tile can read and change the kiosk's settings without adb:
+
+- `HomeHQ.getSettings()` returns JSON: `dim`, `dim_after`, `dim_level`, `saver`, `saver_after_s`,
+  `wallpapers`, `wallpaper_every` and `theme` (never the Spotify token).
+- `HomeHQ.setSetting(key, value)` changes one of those keys (value as text, e.g. `"30"`, `"true"`)
+  with the same limits as the `am start` extras, saves it and applies it at once. It returns false for
+  an unknown key or a bad value. `wallpapers` must be an `http://192.168.x.x` address (or `""` to turn
+  wallpapers off), because the bridge is visible to every frame of the page.
+- `HomeHQ.reloadPage()` reloads the dashboard.
+
+`theme` is a short name (`a-z`, `0-9`, `-`). After each page load, and whenever it changes, the kiosk
+sets it on the page as `<html data-hq-theme="name">` so the dashboard's Custom CSS can switch colours
+with `html[data-hq-theme="name"] { ... }`, and posts `{hqTheme: "name"}` to every iframe so custom
+tiles can follow (they can also ask `HomeHQ.getTheme()` when they start). An empty name removes the
+attribute and the CSS default applies.
 
 ## Clear a vendor boot animation that covers the kiosk
 
