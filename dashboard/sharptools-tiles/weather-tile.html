@@ -1,0 +1,579 @@
+<!--
+  Tile Meteorologia v12 (Bruno, moldura 1920x1080)
+  v12: corrige a v11, que não arrancava no SharpTools (os ícones iam codificados com %xx, que o
+  SharpTools descodifica e partia o código). Agora vão como SVG simples e passam a base64 no browser.
+  v11: ícones parados. Os Meteocons animados (SVG com animações contínuas) obrigavam a moldura a
+  redesenhar o ecrã sem parar: o dashboard principal gastava ~285% de CPU e chegava aos 80 °C.
+  Os mesmos desenhos (Meteocons "line", MIT, via @iconify-json/meteocons) vão embutidos e sem
+  animação; já não se descarregam do meteocons.com.
+  v10: pede sempre ao Open-Meteo os dados completos (horas e 7 dias), seja qual for o tamanho do
+  tile, e mostra o motivo no cartão das 24 h se esses dados faltarem.
+  v9: corrige a vista grande vazia (24 h e semana) quando o tile arranca pequeno e só depois
+  fica grande: verifica o tamanho a cada 2 s e volta a pedir os dados que faltam.
+  v8: vista grande com as cores do MAIN: fundo #0d0e10 e cartões opacos #191b1f (na v7 tinham
+  branco a 7% por cima e davam #27292b).
+  v7: igual à v6, mas muda de dashboard pela navegação interna do SharpTools (postMessage
+  {action:'navigate'}), sem recarregar a página.
+  v6: a vista pequena é igual à v5 (% de chuva em âmbar, linhas subtis, visual Grafite & Âmbar). Tocar nela abre o dashboard da meteo, onde o mesmo
+  tile, em ecrã inteiro (largura >= 700 px), mostra a vista grande com mais detalhes.
+  Base: "Open Weather" custom tile do SharpTools (versão 2026-04-09), reduzida a:
+  - OpenWeather 2.5 (+ Open-Meteo só para a máx/mín de hoje, sem chave)
+  - layout Default (hoje à esquerda, 4 dias à direita)
+  - português, métrico, 24 h
+  - guarda os últimos dados e mostra-os se a rede falhar
+-->
+<!-- Do not edit below -->
+<script type="application/json" id="tile-settings">
+{
+  "schema": "0.2.0",
+  "settings": [
+    {"type": "STRING", "label": "OpenWeather API Key", "name": "apiKey"},
+    {"type": "STRING", "label": "Localização (lat, lon)", "name": "location", "default": "38.72,-9.14", "placeholder": "38.72,-9.14"},
+    {"type": "BOOLEAN", "label": "Mostrar qualidade do ar", "name": "showAqi", "default": true},
+    {"type": "NUMBER", "label": "Atualizar a cada (minutos)", "name": "refreshInterval", "default": 15},
+    {"type": "STRING", "label": "Dashboard da meteo (URL ou ID, abre ao tocar)", "name": "bigDashUrl", "placeholder": "https://sharptools.io/dashboard/view/..."},
+    {"type": "STRING", "label": "Dashboard principal (URL ou ID, botão casa)", "name": "mainDashUrl", "placeholder": "vazio = MAIN da moldura"},
+    {"type": "NUMBER", "label": "Voltar sozinho ao principal ao fim de (minutos, 0 = nunca)", "name": "autoBackMin", "default": 3}
+  ],
+  "name": "Meteorologia",
+  "dimensions": {"width": 2, "height": 2}
+}
+</script>
+<!-- Do not edit above -->
+<script src="https://cdn.jsdelivr.net/npm/vue@2.7.16/dist/vue.min.js"></script>
+<script src="https://cdn.sharptools.io/js/custom-tiles/0.2.2/stio.js"></script>
+
+<div id="app" :class="big ? 'is-big' : 'is-small'" @click="onSmallTap">
+  <template v-if="!big">
+  <div class="today" v-show="hasCurrent">
+    <div class="weather-icon"><img v-if="current.icon" :src="iconUrl(current.icon)"></div>
+    <div class="weather-summary">{{current.description}}</div>
+    <div class="temperature">{{temp(current.temp)}}</div>
+    <div class="feels-like">Sensação {{temp(current.feels_like)}}</div>
+    <div class="high-low">
+      <span class="high">↑ {{temp(todayMax)}}</span>
+      <span class="low">↓ {{temp(todayMin)}}</span>
+    </div>
+    <div class="air-quality" v-if="aqi" :class="'aqi-' + aqi"><i></i>{{aqiText}}</div>
+  </div>
+
+  <table class="forecast" v-show="forecast.length">
+    <tbody><tr class="day" v-for="day in forecast" :key="day.dt">
+      <td class="day-of-week">{{dow(day.dt)}}</td>
+      <td class="weather-icon">
+        <img :src="iconUrl(day.icon)"><span class="pop" v-if="day.pop >= 0.2">💧{{Math.round(day.pop * 100)}}%</span>
+      </td>
+      <td class="high">{{temp(day.max)}}</td>
+      <td class="low">{{temp(day.min)}}</td>
+    </tr></tbody>
+  </table>
+  </template>
+
+  <!-- VISTA GRANDE (dashboard da meteo) -->
+  <div class="bv" v-if="big">
+    <section class="bv-hero card">
+      <button class="bv-home" @click.stop="goMain" title="Voltar ao principal">
+        <svg viewBox="0 0 24 24"><path d="M3 11.5 12 4l9 7.5M5.5 9.5V20h4.5v-5.5h4V20h4.5V9.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <img class="bv-hero-icon" v-if="current.icon" :src="iconUrl(current.icon)">
+      <div class="bv-hero-temp">{{temp(current.temp)}}</div>
+      <div class="bv-hero-desc">{{current.description}}</div>
+      <div class="bv-hero-sub">Sensação {{temp(current.feels_like)}} · ↑ {{temp(todayMax)}} ↓ {{temp(todayMin)}}</div>
+      <div class="bv-hero-upd" v-if="updatedAt">{{failing ? 'sem rede · dados das ' : 'Atualizado às '}}{{hhmm(updatedAt)}}</div>
+    </section>
+
+    <section class="bv-details">
+      <div class="card stat">
+        <div class="lbl">Vento</div>
+        <div class="val">{{num(current.wind_kmh)}}<small> km/h</small>
+          <svg v-if="current.wind_deg != null" class="arrow" viewBox="0 0 24 24" :style="{transform: 'rotate(' + (current.wind_deg + 180) + 'deg)'}"><path d="M12 3l6 16-6-4-6 4z" fill="currentColor"/></svg>
+        </div>
+        <div class="sub">{{windDir(current.wind_deg)}}<span v-if="current.gust_kmh"> · rajadas {{num(current.gust_kmh)}}</span></div>
+      </div>
+      <div class="card stat">
+        <div class="lbl">Humidade</div>
+        <div class="val">{{num(current.humidity)}}<small>%</small></div>
+        <div class="sub">Nuvens {{num(current.clouds)}}%</div>
+      </div>
+      <div class="card stat">
+        <div class="lbl">Chuva hoje</div>
+        <div class="val">{{rainToday.pop}}<small>%</small></div>
+        <div class="sub">{{rainToday.mm}} mm previstos</div>
+      </div>
+      <div class="card stat">
+        <div class="lbl">Índice UV</div>
+        <div class="val">{{uv.value}}</div>
+        <div class="sub"><i class="dot" :style="{background: uv.color}"></i>{{uv.text}}</div>
+      </div>
+      <div class="card stat">
+        <div class="lbl">Sol</div>
+        <div class="val sun">↑ {{hhmm(current.sunrise * 1000)}}</div>
+        <div class="val sun">↓ {{hhmm(current.sunset * 1000)}}</div>
+      </div>
+      <div class="card stat">
+        <div class="lbl">Qualidade do ar</div>
+        <div class="val aqi-word" :class="'aqi-' + aqi"><i></i>{{aqi ? cap(AQI_TEXT[aqi]) : '–'}}</div>
+        <div class="sub" v-if="aqiParts">PM2,5 {{num(aqiParts.pm2_5)}} · PM10 {{num(aqiParts.pm10)}}</div>
+      </div>
+      <div class="card stat">
+        <div class="lbl">Pressão</div>
+        <div class="val">{{num(current.pressure)}}<small> hPa</small></div>
+        <div class="sub">{{current.pressure >= 1020 ? 'alta' : current.pressure <= 1005 ? 'baixa' : 'normal'}}</div>
+      </div>
+      <div class="card stat">
+        <div class="lbl">Visibilidade</div>
+        <div class="val">{{current.visibility != null ? num(current.visibility / 1000) : '–'}}<small> km</small></div>
+        <div class="sub">{{current.visibility >= 10000 ? 'boa' : current.visibility >= 4000 ? 'razoável' : 'fraca'}}</div>
+      </div>
+    </section>
+
+    <section class="bv-hours card">
+      <div class="lbl">Próximas 24 horas</div>
+      <div class="diag" v-if="!hours.length">Sem dados do Open-Meteo{{meteoErr ? ': ' + meteoErr : ' (ainda a pedir)'}}</div>
+      <div class="hours">
+        <div class="hour" v-for="(h, i) in hours" :key="h.t">
+          <div class="h-time">{{i === 0 ? 'Agora' : hhmm(h.t * 1000).slice(0, 2) + 'h'}}</div>
+          <img :src="iconUrl(wmoIcon(h.code, h.isDay))">
+          <div class="h-temp">{{temp(h.temp)}}</div>
+          <div class="h-bar"><i :style="{height: h.pop + '%'}"></i></div>
+          <div class="h-pop" :class="{dim: h.pop < 20}">{{h.pop}}%</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="bv-week">
+      <div class="card wday" v-for="(d, i) in week" :key="d.t">
+        <div class="w-dow">{{i === 0 ? 'Hoje' : dow(d.t)}}</div>
+        <img :src="iconUrl(wmoIcon(d.code, 1))">
+        <div class="w-temps"><span>{{temp(d.max)}}</span> <span class="lo">{{temp(d.min)}}</span></div>
+        <div class="w-range"><i :style="rangeStyle(d)"></i></div>
+        <div class="w-rain" :class="{dim: d.pop < 20}">💧{{d.pop}}%<span v-if="d.mm >= 0.5"> · {{num1(d.mm)}} mm</span></div>
+      </div>
+    </section>
+  </div>
+
+  <div class="loading" v-if="!hasCurrent && !error">A carregar…</div>
+  <div class="error" v-if="error && !hasCurrent">{{error}}</div>
+  <div class="stale" v-if="staleSince">sem rede · {{staleSince}}</div>
+</div>
+
+<style>
+  html, body { height: 100%; margin: 0; font-size: 5vh; overflow: hidden; }
+  #app { height: 100%; position: relative; }
+  #app.is-small { display: flex; justify-content: space-evenly; cursor: pointer; }
+
+  /* Hoje (coluna esquerda): bloco centrado na vertical, sem buracos */
+  .today {
+    width: 36vw; height: 100vh; margin: 0 4vw 0 2vw; text-align: center;
+    display: flex; flex-direction: column; justify-content: center;
+  }
+  .today .weather-icon img { height: 32vh; max-width: 36vw; margin: -4vh 0 -5vh; } /* o SVG traz margem própria */
+  .today .weather-summary { font-size: 0.75em; text-transform: capitalize; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .today .temperature { font-size: 22vh; line-height: 1; margin: 1vh 0 1vh 2vw; }
+  .today .feels-like { opacity: 0.8; }
+  .today .high-low { display: flex; justify-content: center; align-items: center; opacity: 0.85; margin-top: 0.3em; white-space: nowrap; }
+  .today .high-low > span + span { margin-left: 0.8em; }
+
+  /* Qualidade do ar: bolinha colorida + palavra (escala OpenWeather 1 a 5) */
+  .air-quality { font-size: 0.75em; opacity: 0.85; margin-top: 0.4em; }
+  .air-quality i { display: inline-block; width: 0.6em; height: 0.6em; border-radius: 50%; margin-right: 0.3em; vertical-align: 0.05em; background: grey; }
+  .aqi-1 i { background: #5cc725; }
+  .aqi-2 i { background: #fab427; }
+  .aqi-3 i { background: #f8861f; }
+  .aqi-4 i { background: #f72114; }
+  .aqi-5 i { background: #b32118; }
+
+  /* Próximos dias (coluna direita) */
+  .forecast { height: 90vh; width: 54vw; margin: 5vh 2vw 0 0; font-size: 5.6vh; border-collapse: collapse; }
+  .forecast td { padding: 0; border-bottom: 1px solid rgba(255,255,255,0.06); }
+  .forecast tr:last-child td { border-bottom: none; }
+  .forecast .day-of-week { text-align: left; padding-left: 0.4em; }
+  .forecast .weather-icon { white-space: nowrap; }
+  .forecast .weather-icon img { height: 13vh; margin: -2vh 0; vertical-align: middle; }
+  .forecast .pop { display: inline-block; width: 3em; font-size: 0.45em; color: #FFB547; vertical-align: middle; margin-left: 0.2em; text-align: left; }
+  .forecast .high { text-align: right; padding-left: 0.4em; }
+  .forecast .low { text-align: right; opacity: 0.65; padding-left: 0.3em; }
+
+  /* ---------- VISTA GRANDE ---------- */
+  #app.is-big { font-size: 2.2vh; }
+  .bv {
+    position: fixed; top: 0; left: 0; right: 0; bottom: 0; box-sizing: border-box;
+    padding: 2.5vh 2vw; display: grid; background: #0d0e10; grid-gap: 2vh 1.4vw; gap: 2vh 1.4vw;
+    grid-template-columns: 30vw 1fr; grid-template-rows: auto auto 1fr;
+  }
+  .card { background: #191b1f; border: 1px solid rgba(255,255,255,0.06); border-radius: 1.6vh; box-sizing: border-box; }
+  .lbl { font-size: 0.8em; text-transform: uppercase; letter-spacing: 0.08em; opacity: 0.65; }
+  .dim { opacity: 0.45; }
+
+  .bv-hero { grid-column: 1; grid-row: 1 / span 2; position: relative; text-align: center; padding: 3vh 1vw 2vh;
+    display: flex; flex-direction: column; justify-content: center; align-items: center; }
+  .bv-home { position: absolute; top: 1.6vh; left: 1.6vh; width: 6.5vh; height: 6.5vh; border-radius: 50%;
+    border: 0; background: #26292e; color: inherit; padding: 1.5vh; cursor: pointer; }
+  .bv-home svg { width: 100%; height: 100%; display: block; }
+  .bv-hero-icon { height: 26vh; margin: -3vh 0 -2vh; }
+  .bv-hero-temp { font-size: 17vh; line-height: 1; padding-left: 2vw; }
+  .bv-hero-desc { font-size: 1.6em; text-transform: capitalize; margin-top: 0.5vh; }
+  .bv-hero-sub { opacity: 0.8; margin-top: 1vh; font-size: 1.15em; }
+  .bv-hero-upd { opacity: 0.5; margin-top: 2vh; font-size: 0.8em; }
+
+  .bv-details { grid-column: 2; grid-row: 1; display: grid; grid-template-columns: repeat(4, 1fr); grid-gap: 1.6vh 1vw; gap: 1.6vh 1vw; }
+  .stat { padding: 1.6vh 1.2vw; min-height: 14vh; }
+  .stat .val { font-size: 2.2em; line-height: 1.25; margin-top: 0.4vh; white-space: nowrap; }
+  .stat .val small { font-size: 0.45em; opacity: 0.7; }
+  .stat .val.sun { font-size: 1.5em; line-height: 1.35; }
+  .stat .sub { opacity: 0.7; font-size: 0.9em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .stat .arrow { width: 0.6em; height: 0.6em; margin-left: 0.2em; vertical-align: 0.1em; color: #FFB547; }
+  .dot, .aqi-word i { display: inline-block; width: 0.65em; height: 0.65em; border-radius: 50%; margin-right: 0.35em; background: grey; }
+  .aqi-word i { width: 0.45em; height: 0.45em; vertical-align: 0.15em; }
+  .aqi-word { font-size: 1.6em !important; }
+  .aqi-1 i { background: #5cc725; } .aqi-2 i { background: #fab427; } .aqi-3 i { background: #f8861f; }
+  .aqi-4 i { background: #f72114; } .aqi-5 i { background: #b32118; }
+
+  .diag { opacity: 0.6; font-size: 0.85em; margin-top: 2vh; }
+  .bv-hours { grid-column: 2; grid-row: 2; padding: 1.6vh 1.2vw; }
+  .hours { display: flex; justify-content: space-between; margin-top: 1vh; }
+  .hour { flex: 1; text-align: center; min-width: 0; }
+  .hour img { height: 6vh; margin: -0.5vh 0; }
+  .h-time { font-size: 0.85em; opacity: 0.75; }
+  .h-temp { font-size: 1.15em; }
+  .h-bar { height: 3.5vh; width: 0.9vw; margin: 0.6vh auto 0.3vh; position: relative; background: rgba(255,255,255,0.08); border-radius: 0.4vh; overflow: hidden; }
+  .h-bar i { position: absolute; left: 0; right: 0; bottom: 0; background: #FFB547; }
+  .h-pop { font-size: 0.75em; color: #FFB547; }
+
+  .bv-week { grid-column: 1 / span 2; grid-row: 3; display: flex; justify-content: space-between; min-height: 0; }
+  .wday { flex: 1; margin-left: 1vw; text-align: center; padding: 1.6vh 0.6vw; display: flex; flex-direction: column; justify-content: space-between; align-items: center; }
+  .wday:first-child { margin-left: 0; background: #2a2217; border-color: rgba(255,181,71,0.35); }
+  .w-dow { font-size: 1.25em; font-weight: 600; }
+  .wday img { height: 9vh; margin: -1vh 0; }
+  .w-temps { font-size: 1.5em; } .w-temps .lo { opacity: 0.6; }
+  .w-range { width: 80%; height: 0.8vh; border-radius: 0.4vh; background: rgba(255,255,255,0.12); position: relative; }
+  .w-range i { position: absolute; top: 0; bottom: 0; border-radius: 0.4vh; background: linear-gradient(90deg, #FFC566, #FF8A3D); }
+  .w-rain { font-size: 0.9em; color: #FFB547; white-space: nowrap; }
+
+  .loading { position: absolute; top: 50%; left: 0; right: 0; text-align: center; opacity: 0.7; transform: translateY(-50%); }
+  .error { position: absolute; top: 0; left: 0; right: 0; background: #b3261e; padding: 0.5em 1em; font-size: 0.8em; }
+  .stale { position: absolute; bottom: 1.5vh; left: 0; right: 0; text-align: center; font-size: 0.55em; opacity: 0.6; }
+</style>
+
+<script>
+  /* Escrito em ES5 e sem polyfills para correr no WebView do Android 9 da moldura. */
+  var CACHE_KEY = 'meteo-tile-v10';
+  var RETRY_MS = 2 * 60 * 1000; // se falhar, tenta outra vez em 2 min
+
+  // Códigos de ícone do OpenWeather -> Meteocons (animados, estilo "line")
+  var ICONS = {
+    '01d': 'clear-day', '01n': 'clear-night',
+    '02d': 'partly-cloudy-day', '02n': 'partly-cloudy-night',
+    '03d': 'cloudy', '03n': 'cloudy',
+    '04d': 'overcast', '04n': 'overcast',
+    '09d': 'rain', '09n': 'rain',
+    '10d': 'partly-cloudy-day-rain', '10n': 'partly-cloudy-night-rain',
+    '11d': 'thunderstorms', '11n': 'thunderstorms',
+    '13d': 'snow', '13n': 'snow',
+    '50d': 'mist', '50n': 'mist'
+  };
+  // Meteocons "line" sem animação (MIT, Bas Milius). SVG simples, passado a data: URI base64 no browser.
+  var STATIC_SVG = {
+    "clear-day": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\"><defs><symbol id=\"SVGK9G88drL\" viewBox=\"0 0 375 375\"><circle cx=\"187.5\" cy=\"187.5\" r=\"84\" fill=\"none\" stroke=\"#fbbf24\" stroke-miterlimit=\"10\" stroke-width=\"15\"/><path fill=\"none\" stroke=\"#fbbf24\" stroke-linecap=\"round\" stroke-miterlimit=\"10\" stroke-width=\"15\" d=\"M187.5 57.2V7.5m0 360v-49.7m92.2-222.5l35-35M60.3 314.7l35.1-35.1m0-184.4l-35-35m254.5 254.5l-35.1-35.1M57.2 187.5H7.5m360 0h-49.7\"></path></symbol></defs><use width=\"375\" height=\"375\" href=\"#SVGK9G88drL\" transform=\"translate(68.5 68.5)\"/></svg>",
+    "clear-night": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\"><defs><symbol id=\"SVGwwWtkdrD\" viewBox=\"0 0 279 279\"><path fill=\"none\" stroke=\"#72b9d5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"15\" d=\"M256.8 173.1A133.3 133.3 0 0 1 122.4 40.7A130.5 130.5 0 0 1 127 7.5A133 133 0 0 0 7.5 139.1c0 73.1 60 132.4 134.2 132.4c62.5 0 114.8-42.2 129.8-99.2a135.6 135.6 0 0 1-14.8.8Z\"></path></symbol></defs><use width=\"279\" height=\"279\" href=\"#SVGwwWtkdrD\" transform=\"translate(116.5 116.5)\"/></svg>",
+    "partly-cloudy-day": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\"><defs><symbol id=\"SVGStFqecfg\" viewBox=\"0 0 193 193\"><circle cx=\"96.5\" cy=\"96.5\" r=\"40\" fill=\"none\" stroke=\"#fbbf24\" stroke-miterlimit=\"10\" stroke-width=\"9\"/><path fill=\"none\" stroke=\"#fbbf24\" stroke-linecap=\"round\" stroke-miterlimit=\"10\" stroke-width=\"9\" d=\"M96.5 29.9V4.5m0 184v-25.4m47.1-113.7l18-18M31.4 161.6l18-18m0-94.2l-18-18m130.2 130.2l-18-18M4.5 96.5h25.4m158.6 0h-25.4\"></path></symbol><symbol id=\"SVGywfqvcxz\" viewBox=\"0 0 359 231\"><path fill=\"none\" stroke=\"#e2e8f0\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"15\" d=\"M295.5 223.5a56 56 0 0 0 0-112l-2.5.1a83.9 83.9 0 0 0-153-64.2a56 56 0 0 0-84.6 48.1a56.6 56.6 0 0 0 .8 9a60 60 0 0 0 11.2 119\"/></symbol><symbol id=\"SVGEp8tdema\" viewBox=\"0 0 435.5 371.5\"><g clip-path=\"url(#SVGdlvDMcpl)\"><use width=\"193\" height=\"193\" href=\"#SVGStFqecfg\" transform=\"translate(69.5 110.5)\"/></g><use width=\"359\" height=\"231\" href=\"#SVGywfqvcxz\" transform=\"translate(76.5 140.5)\"/></symbol><clipPath id=\"SVGdlvDMcpl\"><path fill=\"none\" d=\"M288 148a83.8 83.8 0 0 0-71.4 40a56 56 0 0 0-84.6 48a56.6 56.6 0 0 0 .8 9A60 60 0 0 0 84 304H0V0h288Z\"/></clipPath></defs><use width=\"435.5\" height=\"371.5\" href=\"#SVGEp8tdema\"/></svg>",
+    "partly-cloudy-night": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\"><defs><symbol id=\"SVGv7LOabUk\" viewBox=\"0 0 178 178\"><path fill=\"none\" stroke=\"#72b9d5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"10\" d=\"M163.6 110.4a84.8 84.8 0 0 1-85.4-84.3A83.3 83.3 0 0 1 81 5A84.7 84.7 0 0 0 5 88.7A84.8 84.8 0 0 0 90.4 173a85.2 85.2 0 0 0 82.6-63.1a88 88 0 0 1-9.4.5Z\"/></symbol><symbol id=\"SVGywfqvcxz\" viewBox=\"0 0 359 231\"><path fill=\"none\" stroke=\"#e2e8f0\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"15\" d=\"M295.5 223.5a56 56 0 0 0 0-112l-2.5.1a83.9 83.9 0 0 0-153-64.2a56 56 0 0 0-84.6 48.1a56.6 56.6 0 0 0 .8 9a60 60 0 0 0 11.2 119\"/></symbol><symbol id=\"SVG0xd0peNp\" viewBox=\"0 0 435.5 371.5\"><g clip-path=\"url(#SVGdlvDMcpl)\"><use width=\"178\" height=\"178\" href=\"#SVGv7LOabUk\" transform=\"translate(77 118)\"></use></g><use width=\"359\" height=\"231\" href=\"#SVGywfqvcxz\" transform=\"translate(76.5 140.5)\"/></symbol><clipPath id=\"SVGdlvDMcpl\"><path fill=\"none\" d=\"M288 148a83.8 83.8 0 0 0-71.4 40a56 56 0 0 0-84.6 48a56.6 56.6 0 0 0 .8 9A60 60 0 0 0 84 304H0V0h288Z\"/></clipPath></defs><use width=\"435.5\" height=\"371.5\" href=\"#SVG0xd0peNp\"/></svg>",
+    "cloudy": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\"><defs><symbol id=\"SVGywfqvcxz\" viewBox=\"0 0 359 231\"><path fill=\"none\" stroke=\"#e2e8f0\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"15\" d=\"M295.5 223.5a56 56 0 0 0 0-112l-2.5.1a83.9 83.9 0 0 0-153-64.2a56 56 0 0 0-84.6 48.1a56.6 56.6 0 0 0 .8 9a60 60 0 0 0 11.2 119\"/></symbol></defs><use width=\"359\" height=\"231\" href=\"#SVGywfqvcxz\" transform=\"translate(76.5 140.5)\"></use></svg>",
+    "overcast": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\"><defs><symbol id=\"SVG9e2SRL8f\" viewBox=\"0 0 214.3 140.1\"><path fill=\"none\" stroke=\"#94a3b8\" stroke-linejoin=\"round\" stroke-width=\"15\" d=\"M7.5 100.2a32.4 32.4 0 0 0 32.4 32.4h129.8v-.1l2.3.1a34.8 34.8 0 0 0 6.5-68.9a32.4 32.4 0 0 0-48.5-33a48.6 48.6 0 0 0-88.6 37.1h-1.5a32.4 32.4 0 0 0-32.4 32.4Z\"/></symbol><symbol id=\"SVGywfqvcxz\" viewBox=\"0 0 359 231\"><path fill=\"none\" stroke=\"#e2e8f0\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"15\" d=\"M295.5 223.5a56 56 0 0 0 0-112l-2.5.1a83.9 83.9 0 0 0-153-64.2a56 56 0 0 0-84.6 48.1a56.6 56.6 0 0 0 .8 9a60 60 0 0 0 11.2 119\"/></symbol><symbol id=\"SVG5gW5CdaG\" viewBox=\"0 0 447.7 371.5\"><g clip-path=\"url(#SVGS8hsB4qe)\"><use width=\"214.3\" height=\"140.1\" href=\"#SVG9e2SRL8f\" transform=\"translate(195.51 165.01)\"></use></g><use width=\"359\" height=\"231\" href=\"#SVGywfqvcxz\" transform=\"translate(0 140.5)\"></use></symbol><clipPath id=\"SVGS8hsB4qe\"><path fill=\"none\" d=\"M351.5 308a56 56 0 0 0-56-56l-2.5.1A83.7 83.7 0 0 0 211.5 148V0h236.2v308Z\"></path></clipPath></defs><use width=\"447.7\" height=\"371.5\" href=\"#SVG5gW5CdaG\" transform=\"translate(64.34)\"/></svg>",
+    "rain": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\"><defs><symbol id=\"SVGywfqvcxz\" viewBox=\"0 0 359 231\"><path fill=\"none\" stroke=\"#e2e8f0\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"15\" d=\"M295.5 223.5a56 56 0 0 0 0-112l-2.5.1a83.9 83.9 0 0 0-153-64.2a56 56 0 0 0-84.6 48.1a56.6 56.6 0 0 0 .8 9a60 60 0 0 0 11.2 119\"/></symbol><symbol id=\"SVGzKZtlzHB\" viewBox=\"0 0 128 56\"><path fill=\"#0a5ad4\" d=\"M8 56a8 8 0 0 1-8-8V8a8 8 0 0 1 16 0v40a8 8 0 0 1-8 8Z\" opacity=\"1\"></path><path fill=\"#0a5ad4\" d=\"M64 56a8 8 0 0 1-8-8V8a8 8 0 0 1 16 0v40a8 8 0 0 1-8 8Z\" opacity=\"1\"></path><path fill=\"#0a5ad4\" d=\"M120 56a8 8 0 0 1-8-8V8a8 8 0 0 1 16 0v40a8 8 0 0 1-8 8Z\" opacity=\"1\"></path></symbol></defs><use width=\"359\" height=\"231\" href=\"#SVGywfqvcxz\" transform=\"translate(76.5 140.5)\"/><use width=\"128\" height=\"56\" href=\"#SVGzKZtlzHB\" transform=\"translate(192 344)\"/></svg>",
+    "partly-cloudy-day-rain": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\"><defs><symbol id=\"SVGStFqecfg\" viewBox=\"0 0 193 193\"><circle cx=\"96.5\" cy=\"96.5\" r=\"40\" fill=\"none\" stroke=\"#fbbf24\" stroke-miterlimit=\"10\" stroke-width=\"9\"/><path fill=\"none\" stroke=\"#fbbf24\" stroke-linecap=\"round\" stroke-miterlimit=\"10\" stroke-width=\"9\" d=\"M96.5 29.9V4.5m0 184v-25.4m47.1-113.7l18-18M31.4 161.6l18-18m0-94.2l-18-18m130.2 130.2l-18-18M4.5 96.5h25.4m158.6 0h-25.4\"></path></symbol><symbol id=\"SVGywfqvcxz\" viewBox=\"0 0 359 231\"><path fill=\"none\" stroke=\"#e2e8f0\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"15\" d=\"M295.5 223.5a56 56 0 0 0 0-112l-2.5.1a83.9 83.9 0 0 0-153-64.2a56 56 0 0 0-84.6 48.1a56.6 56.6 0 0 0 .8 9a60 60 0 0 0 11.2 119\"/></symbol><symbol id=\"SVGEp8tdema\" viewBox=\"0 0 435.5 371.5\"><g clip-path=\"url(#SVGdlvDMcpl)\"><use width=\"193\" height=\"193\" href=\"#SVGStFqecfg\" transform=\"translate(69.5 110.5)\"/></g><use width=\"359\" height=\"231\" href=\"#SVGywfqvcxz\" transform=\"translate(76.5 140.5)\"/></symbol><symbol id=\"SVGzKZtlzHB\" viewBox=\"0 0 128 56\"><path fill=\"#0a5ad4\" d=\"M8 56a8 8 0 0 1-8-8V8a8 8 0 0 1 16 0v40a8 8 0 0 1-8 8Z\" opacity=\"1\"></path><path fill=\"#0a5ad4\" d=\"M64 56a8 8 0 0 1-8-8V8a8 8 0 0 1 16 0v40a8 8 0 0 1-8 8Z\" opacity=\"1\"></path><path fill=\"#0a5ad4\" d=\"M120 56a8 8 0 0 1-8-8V8a8 8 0 0 1 16 0v40a8 8 0 0 1-8 8Z\" opacity=\"1\"></path></symbol><clipPath id=\"SVGdlvDMcpl\"><path fill=\"none\" d=\"M288 148a83.8 83.8 0 0 0-71.4 40a56 56 0 0 0-84.6 48a56.6 56.6 0 0 0 .8 9A60 60 0 0 0 84 304H0V0h288Z\"/></clipPath></defs><use width=\"435.5\" height=\"371.5\" href=\"#SVGEp8tdema\"/><use width=\"128\" height=\"56\" href=\"#SVGzKZtlzHB\" transform=\"translate(192 344)\"/></svg>",
+    "partly-cloudy-night-rain": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\"><defs><symbol id=\"SVGv7LOabUk\" viewBox=\"0 0 178 178\"><path fill=\"none\" stroke=\"#72b9d5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"10\" d=\"M163.6 110.4a84.8 84.8 0 0 1-85.4-84.3A83.3 83.3 0 0 1 81 5A84.7 84.7 0 0 0 5 88.7A84.8 84.8 0 0 0 90.4 173a85.2 85.2 0 0 0 82.6-63.1a88 88 0 0 1-9.4.5Z\"/></symbol><symbol id=\"SVGywfqvcxz\" viewBox=\"0 0 359 231\"><path fill=\"none\" stroke=\"#e2e8f0\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"15\" d=\"M295.5 223.5a56 56 0 0 0 0-112l-2.5.1a83.9 83.9 0 0 0-153-64.2a56 56 0 0 0-84.6 48.1a56.6 56.6 0 0 0 .8 9a60 60 0 0 0 11.2 119\"/></symbol><symbol id=\"SVG0xd0peNp\" viewBox=\"0 0 435.5 371.5\"><g clip-path=\"url(#SVGdlvDMcpl)\"><use width=\"178\" height=\"178\" href=\"#SVGv7LOabUk\" transform=\"translate(77 118)\"></use></g><use width=\"359\" height=\"231\" href=\"#SVGywfqvcxz\" transform=\"translate(76.5 140.5)\"/></symbol><symbol id=\"SVGzKZtlzHB\" viewBox=\"0 0 128 56\"><path fill=\"#0a5ad4\" d=\"M8 56a8 8 0 0 1-8-8V8a8 8 0 0 1 16 0v40a8 8 0 0 1-8 8Z\" opacity=\"1\"></path><path fill=\"#0a5ad4\" d=\"M64 56a8 8 0 0 1-8-8V8a8 8 0 0 1 16 0v40a8 8 0 0 1-8 8Z\" opacity=\"1\"></path><path fill=\"#0a5ad4\" d=\"M120 56a8 8 0 0 1-8-8V8a8 8 0 0 1 16 0v40a8 8 0 0 1-8 8Z\" opacity=\"1\"></path></symbol><clipPath id=\"SVGdlvDMcpl\"><path fill=\"none\" d=\"M288 148a83.8 83.8 0 0 0-71.4 40a56 56 0 0 0-84.6 48a56.6 56.6 0 0 0 .8 9A60 60 0 0 0 84 304H0V0h288Z\"/></clipPath></defs><use width=\"435.5\" height=\"371.5\" href=\"#SVG0xd0peNp\"/><use width=\"128\" height=\"56\" href=\"#SVGzKZtlzHB\" transform=\"translate(192 344)\"/></svg>",
+    "thunderstorms": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\"><defs><symbol id=\"SVGywfqvcxz\" viewBox=\"0 0 359 231\"><path fill=\"none\" stroke=\"#e2e8f0\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"15\" d=\"M295.5 223.5a56 56 0 0 0 0-112l-2.5.1a83.9 83.9 0 0 0-153-64.2a56 56 0 0 0-84.6 48.1a56.6 56.6 0 0 0 .8 9a60 60 0 0 0 11.2 119\"/></symbol><symbol id=\"SVGeZpLBdXU\" viewBox=\"0 0 96 176\"><path fill=\"#f6a823\" d=\"M32 0L0 96h32l-16 80L96 64H48L80 0H32z\"></path></symbol></defs><use width=\"359\" height=\"231\" href=\"#SVGywfqvcxz\" transform=\"translate(76.5 140.5)\"/><use width=\"96\" height=\"176\" href=\"#SVGeZpLBdXU\" transform=\"translate(208 293)\"/></svg>",
+    "snow": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\"><defs><symbol id=\"SVGywfqvcxz\" viewBox=\"0 0 359 231\"><path fill=\"none\" stroke=\"#e2e8f0\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"15\" d=\"M295.5 223.5a56 56 0 0 0 0-112l-2.5.1a83.9 83.9 0 0 0-153-64.2a56 56 0 0 0-84.6 48.1a56.6 56.6 0 0 0 .8 9a60 60 0 0 0 11.2 119\"/></symbol><symbol id=\"SVGlQuCIcoC\" viewBox=\"0 0 155.2 48\"><g><path fill=\"#86c3db\" d=\"m41.2 30.5l-5.8-3.3a13.7 13.7 0 0 0 0-6.4l5.8-3.3a4 4 0 0 0 1.5-5.5a4 4 0 0 0-5.6-1.5l-5.8 3.3a13.6 13.6 0 0 0-2.6-2a13.8 13.8 0 0 0-3-1.2V4a4 4 0 0 0-8.1 0v6.6a14.3 14.3 0 0 0-5.7 3.2l-5.8-3.3A4 4 0 0 0 .5 12A4 4 0 0 0 2 17.5l5.8 3.3a13.7 13.7 0 0 0 0 6.4L2 30.5A4 4 0 0 0 .5 36a4 4 0 0 0 3.6 2a4 4 0 0 0 2-.5l5.8-3.3a13.6 13.6 0 0 0 2.6 2a13.8 13.8 0 0 0 3 1.2V44a4 4 0 0 0 8 0v-6.6a14.2 14.2 0 0 0 5.8-3.2l5.8 3.3a4 4 0 0 0 2 .5a4 4 0 0 0 3.5-2a4 4 0 0 0-1.4-5.5Zm-22.6-1.3a6 6 0 0 1-2.3-8.2a6.1 6.1 0 0 1 5.3-3a6.2 6.2 0 0 1 3 .8A6 6 0 0 1 27 27a6.1 6.1 0 0 1-8.3 2.2Z\" opacity=\"1\"></path></g><g><path fill=\"#86c3db\" d=\"m97.2 30.5l-5.8-3.3a13.7 13.7 0 0 0 0-6.4l5.8-3.3a4 4 0 0 0 1.5-5.5a4 4 0 0 0-5.6-1.5l-5.8 3.3a13.6 13.6 0 0 0-2.6-2a13.8 13.8 0 0 0-3-1.2V4a4 4 0 0 0-8.1 0v6.6a14.3 14.3 0 0 0-5.7 3.2l-5.8-3.3a4 4 0 0 0-5.6 1.5a4 4 0 0 0 1.5 5.5l5.8 3.3a13.7 13.7 0 0 0 0 6.4L58 30.5a4 4 0 0 0-1.5 5.5a4 4 0 0 0 3.6 2a4 4 0 0 0 2-.5l5.8-3.3a13.6 13.6 0 0 0 2.6 2a13.8 13.8 0 0 0 3 1.2V44a4 4 0 0 0 8 0v-6.6a14.2 14.2 0 0 0 5.8-3.2l5.8 3.3a4 4 0 0 0 2 .5a4 4 0 0 0 3.5-2a4 4 0 0 0-1.4-5.5Zm-22.6-1.3a6 6 0 0 1-2.3-8.2a6.1 6.1 0 0 1 5.3-3a6.2 6.2 0 0 1 3 .8A6 6 0 0 1 83 27a6.1 6.1 0 0 1-8.3 2.2Z\" opacity=\"1\"></path></g><g><path fill=\"#86c3db\" d=\"m153.2 30.5l-5.8-3.3a13.7 13.7 0 0 0 0-6.4l5.8-3.3a4 4 0 0 0 1.5-5.5a4 4 0 0 0-5.6-1.5l-5.8 3.3a13.6 13.6 0 0 0-2.6-2a13.8 13.8 0 0 0-3-1.2V4a4 4 0 0 0-8.1 0v6.6a14.3 14.3 0 0 0-5.7 3.2l-5.8-3.3a4 4 0 0 0-5.6 1.5a4 4 0 0 0 1.5 5.5l5.8 3.3a13.7 13.7 0 0 0 0 6.4l-5.8 3.3a4 4 0 0 0-1.5 5.5a4 4 0 0 0 3.6 2a4 4 0 0 0 2-.5l5.8-3.3a13.6 13.6 0 0 0 2.6 2a13.8 13.8 0 0 0 3 1.2V44a4 4 0 0 0 8 0v-6.6a14.2 14.2 0 0 0 5.8-3.2l5.8 3.3a4 4 0 0 0 2 .5a4 4 0 0 0 3.5-2a4 4 0 0 0-1.4-5.5Zm-22.6-1.3a6 6 0 0 1-2.3-8.2a6.1 6.1 0 0 1 5.3-3a6.2 6.2 0 0 1 3 .8a6 6 0 0 1 2.2 8.2a6.1 6.1 0 0 1-8.2 2.2Z\" opacity=\"1\"></path></g></symbol></defs><use width=\"359\" height=\"231\" href=\"#SVGywfqvcxz\" transform=\"translate(76.5 140.5)\"/><use width=\"155.2\" height=\"48\" href=\"#SVGlQuCIcoC\" transform=\"translate(178.4 338)\"/></svg>",
+    "mist": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\"><path fill=\"none\" stroke=\"#e2e8f0\" stroke-linecap=\"round\" stroke-miterlimit=\"10\" stroke-width=\"18\" d=\"M136 200h240\"></path><path fill=\"none\" stroke=\"#e2e8f0\" stroke-linecap=\"round\" stroke-miterlimit=\"10\" stroke-width=\"18\" d=\"M136 256h240\"></path><path fill=\"none\" stroke=\"#e2e8f0\" stroke-linecap=\"round\" stroke-miterlimit=\"10\" stroke-width=\"18\" d=\"M136 312h240\"></path></svg>",
+    "fog": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\"><defs><symbol id=\"SVGywfqvcxz\" viewBox=\"0 0 359 231\"><path fill=\"none\" stroke=\"#e2e8f0\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"15\" d=\"M295.5 223.5a56 56 0 0 0 0-112l-2.5.1a83.9 83.9 0 0 0-153-64.2a56 56 0 0 0-84.6 48.1a56.6 56.6 0 0 0 .8 9a60 60 0 0 0 11.2 119\"/></symbol><symbol id=\"SVGai6YxWVZ\" viewBox=\"0 0 258 66\"><path fill=\"none\" stroke=\"#e2e8f0\" stroke-linecap=\"round\" stroke-miterlimit=\"10\" stroke-width=\"18\" d=\"M9 57h240\"></path><path fill=\"none\" stroke=\"#e2e8f0\" stroke-linecap=\"round\" stroke-miterlimit=\"10\" stroke-width=\"18\" d=\"M9 9h240\"></path></symbol></defs><use width=\"359\" height=\"231\" href=\"#SVGywfqvcxz\" transform=\"translate(76.5 140.5)\"/><use width=\"258\" height=\"66\" href=\"#SVGai6YxWVZ\" transform=\"translate(127 405)\"/></svg>",
+    "drizzle": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\"><defs><symbol id=\"SVGywfqvcxz\" viewBox=\"0 0 359 231\"><path fill=\"none\" stroke=\"#e2e8f0\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"15\" d=\"M295.5 223.5a56 56 0 0 0 0-112l-2.5.1a83.9 83.9 0 0 0-153-64.2a56 56 0 0 0-84.6 48.1a56.6 56.6 0 0 0 .8 9a60 60 0 0 0 11.2 119\"/></symbol></defs><use width=\"359\" height=\"231\" href=\"#SVGywfqvcxz\" transform=\"translate(76.5 140.5)\"/><path fill=\"#0a5ad4\" d=\"M200 376a8 8 0 0 1-8-8v-12a8 8 0 0 1 16 0v12a8 8 0 0 1-8 8Z\" opacity=\"1\"></path><path fill=\"#0a5ad4\" d=\"M256 376a8 8 0 0 1-8-8v-12a8 8 0 0 1 16 0v12a8 8 0 0 1-8 8Z\" opacity=\"1\"></path><path fill=\"#0a5ad4\" d=\"M312 376a8 8 0 0 1-8-8v-12a8 8 0 0 1 16 0v12a8 8 0 0 1-8 8Z\" opacity=\"1\"></path></svg>",
+    "sleet": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\"><defs><symbol id=\"SVGywfqvcxz\" viewBox=\"0 0 359 231\"><path fill=\"none\" stroke=\"#e2e8f0\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"15\" d=\"M295.5 223.5a56 56 0 0 0 0-112l-2.5.1a83.9 83.9 0 0 0-153-64.2a56 56 0 0 0-84.6 48.1a56.6 56.6 0 0 0 .8 9a60 60 0 0 0 11.2 119\"/></symbol><symbol id=\"SVGlQuCIcoC\" viewBox=\"0 0 155.2 48\"><g><path fill=\"#86c3db\" d=\"m41.2 30.5l-5.8-3.3a13.7 13.7 0 0 0 0-6.4l5.8-3.3a4 4 0 0 0 1.5-5.5a4 4 0 0 0-5.6-1.5l-5.8 3.3a13.6 13.6 0 0 0-2.6-2a13.8 13.8 0 0 0-3-1.2V4a4 4 0 0 0-8.1 0v6.6a14.3 14.3 0 0 0-5.7 3.2l-5.8-3.3A4 4 0 0 0 .5 12A4 4 0 0 0 2 17.5l5.8 3.3a13.7 13.7 0 0 0 0 6.4L2 30.5A4 4 0 0 0 .5 36a4 4 0 0 0 3.6 2a4 4 0 0 0 2-.5l5.8-3.3a13.6 13.6 0 0 0 2.6 2a13.8 13.8 0 0 0 3 1.2V44a4 4 0 0 0 8 0v-6.6a14.2 14.2 0 0 0 5.8-3.2l5.8 3.3a4 4 0 0 0 2 .5a4 4 0 0 0 3.5-2a4 4 0 0 0-1.4-5.5Zm-22.6-1.3a6 6 0 0 1-2.3-8.2a6.1 6.1 0 0 1 5.3-3a6.2 6.2 0 0 1 3 .8A6 6 0 0 1 27 27a6.1 6.1 0 0 1-8.3 2.2Z\" opacity=\"1\"></path></g><g><path fill=\"#86c3db\" d=\"m97.2 30.5l-5.8-3.3a13.7 13.7 0 0 0 0-6.4l5.8-3.3a4 4 0 0 0 1.5-5.5a4 4 0 0 0-5.6-1.5l-5.8 3.3a13.6 13.6 0 0 0-2.6-2a13.8 13.8 0 0 0-3-1.2V4a4 4 0 0 0-8.1 0v6.6a14.3 14.3 0 0 0-5.7 3.2l-5.8-3.3a4 4 0 0 0-5.6 1.5a4 4 0 0 0 1.5 5.5l5.8 3.3a13.7 13.7 0 0 0 0 6.4L58 30.5a4 4 0 0 0-1.5 5.5a4 4 0 0 0 3.6 2a4 4 0 0 0 2-.5l5.8-3.3a13.6 13.6 0 0 0 2.6 2a13.8 13.8 0 0 0 3 1.2V44a4 4 0 0 0 8 0v-6.6a14.2 14.2 0 0 0 5.8-3.2l5.8 3.3a4 4 0 0 0 2 .5a4 4 0 0 0 3.5-2a4 4 0 0 0-1.4-5.5Zm-22.6-1.3a6 6 0 0 1-2.3-8.2a6.1 6.1 0 0 1 5.3-3a6.2 6.2 0 0 1 3 .8A6 6 0 0 1 83 27a6.1 6.1 0 0 1-8.3 2.2Z\" opacity=\"1\"></path></g><g><path fill=\"#86c3db\" d=\"m153.2 30.5l-5.8-3.3a13.7 13.7 0 0 0 0-6.4l5.8-3.3a4 4 0 0 0 1.5-5.5a4 4 0 0 0-5.6-1.5l-5.8 3.3a13.6 13.6 0 0 0-2.6-2a13.8 13.8 0 0 0-3-1.2V4a4 4 0 0 0-8.1 0v6.6a14.3 14.3 0 0 0-5.7 3.2l-5.8-3.3a4 4 0 0 0-5.6 1.5a4 4 0 0 0 1.5 5.5l5.8 3.3a13.7 13.7 0 0 0 0 6.4l-5.8 3.3a4 4 0 0 0-1.5 5.5a4 4 0 0 0 3.6 2a4 4 0 0 0 2-.5l5.8-3.3a13.6 13.6 0 0 0 2.6 2a13.8 13.8 0 0 0 3 1.2V44a4 4 0 0 0 8 0v-6.6a14.2 14.2 0 0 0 5.8-3.2l5.8 3.3a4 4 0 0 0 2 .5a4 4 0 0 0 3.5-2a4 4 0 0 0-1.4-5.5Zm-22.6-1.3a6 6 0 0 1-2.3-8.2a6.1 6.1 0 0 1 5.3-3a6.2 6.2 0 0 1 3 .8a6 6 0 0 1 2.2 8.2a6.1 6.1 0 0 1-8.2 2.2Z\" opacity=\"1\"></path></g></symbol><symbol id=\"SVGuxgUmvCM\" viewBox=\"0 0 155.2 48\"><use width=\"155.2\" height=\"48\" href=\"#SVGlQuCIcoC\"/><path fill=\"#0a5ad4\" d=\"M21.6 38a8 8 0 0 1-8-8V18a8 8 0 0 1 16 0v12a8 8 0 0 1-8 8Z\" opacity=\"1\"></path><path fill=\"#0a5ad4\" d=\"M77.6 38a8 8 0 0 1-8-8V18a8 8 0 0 1 16 0v12a8 8 0 0 1-8 8Z\" opacity=\"1\"></path><path fill=\"#0a5ad4\" d=\"M133.6 38a8 8 0 0 1-8-8V18a8 8 0 0 1 16 0v12a8 8 0 0 1-8 8Z\" opacity=\"1\"></path></symbol></defs><use width=\"359\" height=\"231\" href=\"#SVGywfqvcxz\" transform=\"translate(76.5 140.5)\"/><use width=\"155.2\" height=\"48\" href=\"#SVGuxgUmvCM\" transform=\"translate(178.4 338)\"/></svg>",
+    "not-available": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\"><path fill=\"#374251\" d=\"M174.6 264.7v-62.3h27.7v107.2H174l-37.2-62v62H109V202.3h27.9Zm68.8 44.9h-27.1l44.6-107.3H288Zm159.6 0h-29.7l-6-18.3h-36.2l-6 18.3h-29.5l39.1-107.3h29.7ZM342.7 256l-4.8 14.6h22.8l-4.9-14.6l-6.6-22.4Z\"/></svg>"
+  };
+  var STATIC_ICONS = {};
+  for (var k in STATIC_SVG) STATIC_ICONS[k] = 'data:image/svg+xml;base64,' + btoa(STATIC_SVG[k]);
+  var AQI_TEXT = { 1: 'bom', 2: 'razoável', 3: 'moderado', 4: 'mau', 5: 'muito mau' };
+
+  var DOW = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+  var DEFAULT_MAIN_DASH = 'xa7ollWEtulDvQgnVo8z'; // MAIN Dark
+  var FROM_MAIN_KEY = 'meteo-from-main';
+  var BIG_QUERY = '(min-width: 700px)';
+
+  // Códigos WMO (Open-Meteo, usado na vista grande) -> Meteocons
+  var WMO = {
+    0: ['clear-day', 'clear-night'], 1: ['clear-day', 'clear-night'],
+    2: ['partly-cloudy-day', 'partly-cloudy-night'], 3: ['overcast', 'overcast'],
+    45: ['fog', 'fog'], 48: ['fog', 'fog'],
+    51: ['drizzle'], 53: ['drizzle'], 55: ['drizzle'], 56: ['sleet'], 57: ['sleet'],
+    61: ['partly-cloudy-day-rain', 'partly-cloudy-night-rain'], 63: ['rain'], 65: ['rain'], 66: ['sleet'], 67: ['sleet'],
+    71: ['snow'], 73: ['snow'], 75: ['snow'], 77: ['snow'],
+    80: ['partly-cloudy-day-rain', 'partly-cloudy-night-rain'], 81: ['rain'], 82: ['rain'], 85: ['snow'], 86: ['snow'],
+    95: ['thunderstorms'], 96: ['thunderstorms'], 99: ['thunderstorms']
+  };
+  var DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'];
+
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+
+  // Navegação interna do SharpTools: a página principal ouve {action:'navigate'} e muda de
+  // dashboard sem recarregar (o mesmo que o Fully Kiosk usa). Aceita URL completo ou só o ID.
+  function dashPath(v) {
+    v = String(v || '').trim();
+    if (!v) return null;
+    var m = v.match(/^https?:\/\/[^\/]+(\/[^?#]*)/);
+    if (m) return m[1];
+    if (v.charAt(0) === '/') return v.split('?')[0];
+    return '/dashboard/view/' + v;
+  }
+  function stNavigate(v) {
+    var path = dashPath(v);
+    if (!path) return;
+    var msg = { action: 'navigate', route: { path: path } };
+    try { window.top.postMessage(msg, '*'); } catch (e) {}
+    try { if (window.parent !== window.top) window.parent.postMessage(msg, '*'); } catch (e) {}
+  }
+
+  function getJson(url) {
+    return fetch(url).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    });
+  }
+  // Promise que nunca rejeita (substitui o Promise.allSettled, que o WebView antigo pode não ter)
+  function soft(p) { return p.then(function (v) { return v; }, function (e) { console.warn(e); return null; }); }
+
+  function mostCommon(arr) {
+    var count = {}, best = arr[0], max = 0;
+    for (var i = 0; i < arr.length; i++) {
+      count[arr[i]] = (count[arr[i]] || 0) + 1;
+      if (count[arr[i]] > max) { max = count[arr[i]]; best = arr[i]; }
+    }
+    return best;
+  }
+
+  // Junta a previsão de 3 em 3 h do OpenWeather em dias
+  function groupByDay(list) {
+    var days = {}, order = [];
+    for (var i = 0; i < list.length; i++) {
+      var it = list[i], d = new Date(it.dt * 1000);
+      var key = d.getFullYear() + '-' + d.getMonth() + '-' + d.getDate();
+      if (!days[key]) { days[key] = { dt: it.dt, icons: [], dayIcons: [], max: -999, min: 999, pop: 0 }; order.push(key); }
+      var g = days[key], icon = it.weather[0].icon;
+      g.icons.push(icon);
+      if (icon.charAt(2) === 'd') g.dayIcons.push(icon);
+      if (it.main.temp_max > g.max) g.max = it.main.temp_max;
+      if (it.main.temp_min < g.min) g.min = it.main.temp_min;
+      if ((it.pop || 0) > g.pop) g.pop = it.pop || 0;
+    }
+    return order.map(function (k) {
+      var g = days[k];
+      return { dt: g.dt, icon: mostCommon(g.dayIcons.length ? g.dayIcons : g.icons), max: g.max, min: g.min, pop: g.pop, samples: g.icons.length };
+    });
+  }
+
+  function isToday(unix) {
+    var d = new Date(unix * 1000), n = new Date();
+    return d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
+  }
+
+  new Vue({
+    el: '#app',
+    data: {
+      apiKey: '', lat: 38.72, lon: -9.14, showAqi: true, refreshMs: 15 * 60 * 1000,
+      current: {}, days: [], aqi: null, todayMax: null, todayMin: null,
+      updatedAt: null, failing: false, error: null, timer: null,
+      big: false, loading: false, bigDashUrl: '', mainDashUrl: '', autoBackMs: 3 * 60 * 1000, idleTimer: null,
+      aqiParts: null, hours: [], week: [], meteoErr: '', AQI_TEXT: AQI_TEXT
+    },
+    computed: {
+      hasCurrent: function () { return this.current.temp != null; },
+      // Próximos 4 dias, sem hoje e sem o último dia se vier incompleto
+      forecast: function () {
+        return this.days.filter(function (d) { return !isToday(d.dt) && d.samples >= 4; }).slice(0, 4);
+      },
+      rainToday: function () {
+        var d = this.week[0];
+        return d ? { pop: d.pop, mm: this.num1(d.mm) } : { pop: '–', mm: '–' };
+      },
+      uv: function () {
+        var v = this.week[0] ? this.week[0].uv : null;
+        if (v == null) return { value: '–', text: '', color: 'grey' };
+        var t = v < 3 ? ['baixo', '#5cc725'] : v < 6 ? ['moderado', '#fab427'] : v < 8 ? ['alto', '#f8861f'] : v < 11 ? ['muito alto', '#f72114'] : ['extremo', '#9b4dca'];
+        return { value: Math.round(v), text: t[0], color: t[1] };
+      },
+      weekMin: function () { return Math.min.apply(null, this.week.map(function (d) { return d.min; })); },
+      weekMax: function () { return Math.max.apply(null, this.week.map(function (d) { return d.max; })); },
+      aqiText: function () { return 'Ar ' + (AQI_TEXT[this.aqi] || '?').toLowerCase(); },
+      staleSince: function () {
+        if (!this.failing || !this.updatedAt) return null;
+        var d = new Date(this.updatedAt);
+        return (d.getHours() < 10 ? '0' : '') + d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes();
+      }
+    },
+    methods: {
+      temp: function (v) { return v == null ? '' : Math.round(v) + '°'; },
+      dow: function (unix) { return DOW[new Date(unix * 1000).getDay()]; },
+      hhmm: function (ms) { if (!ms) return '–'; var d = new Date(ms); return pad2(d.getHours()) + ':' + pad2(d.getMinutes()); },
+      num: function (v) { return v == null ? '–' : Math.round(v); },
+      num1: function (v) { return v == null ? '–' : (Math.round(v * 10) / 10).toString().replace('.', ','); },
+      cap: function (s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : ''; },
+      windDir: function (deg) { return deg == null ? '' : 'de ' + DIRS[Math.round(deg / 45) % 8]; },
+      wmoIcon: function (code, isDay) { var m = WMO[code]; return m ? (isDay || !m[1] ? m[0] : m[1]) : 'not-available'; },
+      rangeStyle: function (d) {
+        var span = (this.weekMax - this.weekMin) || 1;
+        return { left: ((d.min - this.weekMin) / span * 100) + '%', right: ((this.weekMax - d.max) / span * 100) + '%' };
+      },
+
+      // Toque na vista pequena: abre o dashboard da meteo
+      onSmallTap: function () {
+        if (this.big || !this.bigDashUrl) return;
+        try { sessionStorage.setItem(FROM_MAIN_KEY, String(Date.now())); } catch (e) {}
+        stNavigate(this.bigDashUrl);
+      },
+      // Botão casa: volta ao dashboard principal pela navegação interna (sem recarregar)
+      goMain: function () {
+        try { sessionStorage.removeItem(FROM_MAIN_KEY); } catch (e) {}
+        stNavigate(this.mainDashUrl || DEFAULT_MAIN_DASH);
+      },
+      // Na vista grande, sem toques durante uns minutos, volta sozinho (só se veio do principal)
+      armIdle: function () {
+        var vm = this;
+        clearTimeout(this.idleTimer);
+        if (!this.big || !this.autoBackMs) return;
+        var from = null;
+        try { from = sessionStorage.getItem(FROM_MAIN_KEY); } catch (e) {}
+        if (!from) return;
+        this.idleTimer = setTimeout(function () { vm.goMain(); }, this.autoBackMs);
+      },
+
+      iconUrl: function (code) { var n = ICONS[code] || code; return STATIC_ICONS[n] || STATIC_ICONS['not-available']; },
+
+      loadCache: function () {
+        try {
+          var c = JSON.parse(localStorage.getItem(CACHE_KEY));
+          if (c && c.current) {
+            this.current = c.current; this.days = c.days || []; this.aqi = c.aqi;
+            this.todayMax = c.todayMax; this.todayMin = c.todayMin; this.updatedAt = c.updatedAt;
+            this.aqiParts = c.aqiParts || null; this.hours = c.hours || []; this.week = c.week || [];
+          }
+        } catch (e) { /* cache inválida, ignora */ }
+      },
+      saveCache: function () {
+        try {
+          localStorage.setItem(CACHE_KEY, JSON.stringify({
+            current: this.current, days: this.days, aqi: this.aqi,
+            todayMax: this.todayMax, todayMin: this.todayMin, updatedAt: this.updatedAt,
+            aqiParts: this.aqiParts, hours: this.hours, week: this.week
+          }));
+        } catch (e) { /* sem espaço, ignora */ }
+      },
+
+      refresh: function () {
+        var vm = this;
+        this.big = window.matchMedia(BIG_QUERY).matches;
+        this.loading = true;
+        var q = '?lat=' + this.lat + '&lon=' + this.lon + '&appid=' + this.apiKey + '&units=metric&lang=pt';
+        var base = 'https://api.openweathermap.org/data/2.5';
+        var meteo = 'https://api.open-meteo.com/v1/forecast?latitude=' + this.lat + '&longitude=' + this.lon +
+          '&timezone=auto&timeformat=unixtime' +
+          '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,uv_index_max&forecast_days=7' +
+          '&hourly=temperature_2m,precipitation_probability,weather_code,is_day';
+
+        Promise.all([
+          getJson(base + '/weather' + q),
+          soft(getJson(base + '/forecast' + q)),
+          getJson(meteo).then(function (v) { vm.meteoErr = (v && v.hourly) ? '' : 'resposta sem previsão'; return v; },
+                              function (e) { vm.meteoErr = String(e && e.message || e); return null; }),
+          this.showAqi ? soft(getJson(base + '/air_pollution' + q)) : Promise.resolve(null)
+        ]).then(function (r) {
+          var w = r[0];
+          vm.current = {
+            temp: w.main.temp, feels_like: w.main.feels_like,
+            icon: w.weather[0].icon, description: w.weather[0].description,
+            humidity: w.main.humidity, pressure: w.main.pressure, visibility: w.visibility,
+            clouds: w.clouds ? w.clouds.all : null,
+            wind_kmh: w.wind ? w.wind.speed * 3.6 : null, gust_kmh: w.wind && w.wind.gust ? w.wind.gust * 3.6 : null,
+            wind_deg: w.wind ? w.wind.deg : null,
+            sunrise: w.sys ? w.sys.sunrise : null, sunset: w.sys ? w.sys.sunset : null
+          };
+          if (r[2] && r[2].hourly) {
+            var H = r[2].hourly, nowS = Date.now() / 1000 - 3600, hs = [];
+            for (var i = 0; i < H.time.length && hs.length < 24; i++) {
+              if (H.time[i] < nowS) continue;
+              hs.push({ t: H.time[i], temp: H.temperature_2m[i], pop: H.precipitation_probability[i] || 0, code: H.weather_code[i], isDay: H.is_day[i] });
+            }
+            vm.hours = hs.filter(function (h, j) { return j % 2 === 0; }); // de 2 em 2 horas
+          }
+          if (r[2] && r[2].daily && r[2].daily.weather_code) {
+            var D = r[2].daily;
+            vm.week = D.time.map(function (t, j) {
+              return { t: t + 12 * 3600, code: D.weather_code[j], max: D.temperature_2m_max[j], min: D.temperature_2m_min[j],
+                       pop: D.precipitation_probability_max[j] || 0, mm: D.precipitation_sum[j] || 0, uv: D.uv_index_max[j] };
+            });
+          }
+          if (r[1] && r[1].list) vm.days = groupByDay(r[1].list);
+          // A máx/mín de hoje vem do Open-Meteo (o /weather do OpenWeather 2.5 não a dá bem)
+          if (r[2] && r[2].daily) { vm.todayMax = r[2].daily.temperature_2m_max[0]; vm.todayMin = r[2].daily.temperature_2m_min[0]; }
+          else {
+            var t = vm.days.filter(function (d) { return isToday(d.dt); })[0];
+            vm.todayMax = t ? Math.max(t.max, w.main.temp) : w.main.temp_max;
+            vm.todayMin = t ? Math.min(t.min, w.main.temp) : w.main.temp_min;
+          }
+          vm.aqi = (r[3] && r[3].list && r[3].list[0]) ? r[3].list[0].main.aqi : null;
+          vm.aqiParts = (r[3] && r[3].list && r[3].list[0]) ? r[3].list[0].components : null;
+          vm.updatedAt = Date.now(); vm.failing = false; vm.error = null;
+          vm.saveCache();
+          vm.loading = false;
+          // na vista grande sem dados do Open-Meteo: tenta outra vez dentro de 1 min
+          var missing = vm.big && !(r[2] && r[2].hourly);
+          vm.schedule(missing ? Math.min(60000, vm.refreshMs) : vm.refreshMs);
+        }).catch(function (e) {
+          console.warn('Meteorologia: falhou a atualização', e);
+          vm.failing = true;
+          vm.loading = false;
+          if (!vm.hasCurrent) vm.error = /401/.test(String(e)) ? 'Chave do OpenWeather inválida' : 'Sem dados de meteorologia';
+          vm.schedule(Math.min(RETRY_MS, vm.refreshMs));
+        });
+      },
+      schedule: function (ms) {
+        var vm = this;
+        clearTimeout(this.timer);
+        this.timer = setTimeout(function () { vm.refresh(); }, ms);
+      }
+    },
+    mounted: function () {
+      var vm = this;
+      var mq = window.matchMedia(BIG_QUERY);
+      this.big = mq.matches;
+      function checkSize() {
+        var b = window.matchMedia(BIG_QUERY).matches;
+        if (b === vm.big) return;
+        vm.big = b; vm.armIdle();
+        // ficou grande e ainda não tem os dados da vista grande: pede-os já
+        if (b && vm.apiKey && (!vm.hours.length || !vm.week.length) && !vm.loading) vm.refresh();
+      }
+      window.addEventListener('resize', checkSize);
+      setInterval(checkSize, 2000);
+      ['touchstart', 'mousedown'].forEach(function (ev) {
+        document.addEventListener(ev, function () { vm.armIdle(); }, { passive: true });
+      });
+      this.loadCache();
+
+      stio.ready(function (data) {
+        var s = (data && data.settings) || {};
+        vm.apiKey = (s.apiKey || '').trim();
+        var m = String(s.location || '').trim().match(/^(-?\d+(?:\.\d+)?)[,\s]+(-?\d+(?:\.\d+)?)$/);
+        if (m) { vm.lat = m[1]; vm.lon = m[2]; }
+        if (s.showAqi != null) vm.showAqi = !!s.showAqi;
+        if (s.refreshInterval >= 5) vm.refreshMs = s.refreshInterval * 60 * 1000;
+        vm.bigDashUrl = (s.bigDashUrl || '').trim();
+        vm.mainDashUrl = (s.mainDashUrl || '').trim();
+        if (s.autoBackMin != null && s.autoBackMin >= 0) vm.autoBackMs = s.autoBackMin * 60 * 1000;
+        vm.armIdle();
+
+        if (!vm.apiKey) { vm.error = 'Falta a chave do OpenWeather nas definições do tile'; return; }
+        vm.refresh();
+      });
+    }
+  });
+</script>
