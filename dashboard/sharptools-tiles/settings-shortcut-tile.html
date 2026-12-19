@@ -5,6 +5,7 @@
     Fora da moldura (PC, tablet) navega para o dashboard pelo SharpTools, como um atalho normal.
     Aspeto igual aos atalhos da coluna (Grafite & Âmbar): título em maiúsculas por cima, ícone por baixo.
 
+    v2 (2026-12-19): já vem com o dashboard Definições do Bruno (fpcKIBz43XNASlqT4ld0).
     v1 (2026-12-19): primeira versão.
 -->
 <!-- Do not edit below -->
@@ -12,7 +13,7 @@
 {
   "schema": "0.2.0",
   "settings": [
-    {"type": "STRING", "label": "Dashboard das Definições (URL ou ID)", "name": "dash", "placeholder": "https://sharptools.io/dashboard/view/..."},
+    {"type": "STRING", "label": "Dashboard das Definições (URL ou ID)", "name": "dash", "default": "fpcKIBz43XNASlqT4ld0"},
     {"type": "STRING", "label": "Título", "name": "title", "default": "DEFINIÇÕES"}
   ],
   "name": "Atalho Definições",
@@ -36,7 +37,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#191b1f;color:#ECE9E4;
 </div>
 <script>
 (function(){
-  var dash = '';
+  var dash = 'fpcKIBz43XNASlqT4ld0';
   var b = document.getElementById('b');
   function kiosk(){
     try{ if(window.HomeHQ && window.HomeHQ.openOverlay) return window.HomeHQ; }catch(e){}
@@ -62,7 +63,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#191b1f;color:#ECE9E4;
   if(window.stio && stio.ready){
     stio.ready(function(data){
       var s = (data && data.settings) || {};
-      dash = String(s.dash || '').trim();
+      dash = String(s.dash || dash).trim();
       if(s.title) document.getElementById('t').textContent = String(s.title);
     });
   }
