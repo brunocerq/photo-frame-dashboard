@@ -428,7 +428,7 @@ public class MainActivity extends Activity {
     handler.removeCallbacks(portalCheck);
     handler.removeCallbacks(dimNow);
     handler.removeCallbacks(saverNow);
-    if (saver != null) saver.hide();
+    if (saver != null) hideSaver();
     NavigationService.setDashboardVisible(false);
     super.onPause();
   }
@@ -1014,7 +1014,7 @@ public class MainActivity extends Activity {
       if (action == MotionEvent.ACTION_DOWN && saver.isShowing()) {
         // A touch on the screensaver only closes it (and wakes a dimmed screen).
         saverTouch = true;
-        saver.hide();
+        hideSaver();
         if (dimmed) wakeScreen();
       }
       if (saverTouch) {
@@ -1321,7 +1321,7 @@ public class MainActivity extends Activity {
     } else {
       handler.removeCallbacks(saverNow);
       saverTouch = false;
-      saver.hide();
+      hideSaver();
     }
   }
 
@@ -1334,6 +1334,18 @@ public class MainActivity extends Activity {
     if (!saverEnabled || !resumed) return;
     cancelPageTouches();
     saver.show();
+    // The dashboard behind the screensaver needn't draw: hide and pause it so it stops animating
+    // (its scripts keep running, so device states stay current). Saves CPU and heat.
+    web.setVisibility(View.INVISIBLE);
+    web.onPause();
+  }
+
+  /** Closes the screensaver and brings the dashboard back. */
+  private void hideSaver() {
+    if (!saver.isShowing()) return;
+    saver.hide();
+    web.setVisibility(View.VISIBLE);
+    if (resumed) web.onResume();
   }
 
   private void scheduleDim() {

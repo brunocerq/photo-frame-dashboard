@@ -61,7 +61,7 @@ final class Screensaver {
   private volatile String wallBase;
   private volatile long wallEveryMs = 60000;
   private volatile boolean wallFill = false;
-  /** Whether the last wallpaper fills the screen; only those drift with a slow zoom. */
+  /** Whether the last wallpaper fills the screen (passed to the page; pictures no longer drift). */
   private volatile boolean lastFilled = true;
   private Thread waller;
   private final File cacheDir;
@@ -524,14 +524,11 @@ final class Screensaver {
       + "   n.animate([{transform:'translateX('+(100*d)+'%)'},{transform:'translateX(0)'}],e);\n"
       + "   o.animate([{transform:'translateX(0)',opacity:1},{transform:'translateX('+(-35*d)+'%)',opacity:.3}],{duration:2600,easing:e.easing,fill:'forwards'})}\n"
       + "];\n"
-      + "function kenBurns(g){var zin=Math.random()<.5,s0=zin?1:1.12,s1=zin?1.12:1;\n"
-      + " g.style.transformOrigin=R(15,85)+'% '+R(20,80)+'%';\n"
-      + " g.animate([{transform:'scale('+s0+')'},{transform:'scale('+s1+')'}],{duration:90000,easing:'linear',fill:'forwards'})}\n"
       + "function setWall(src,move){\n"
       + " if(!src){wl.forEach(function(w){stop(w);stop(w.firstChild);w.className='wall'});shown=false;document.body.classList.remove('walls');return}\n"
       + " var im=new Image();im.onload=function(){var n=wl[wi^1],o=wl[wi],g=n.firstChild;\n"
       + "  stop(n);stop(g);g.style.backgroundImage='url(\"'+src+'\")';a.parentNode.insertBefore(n,a);n.className='wall on';\n"
-      + "  if(move!==false)kenBurns(g);else g.style.transform='none';\n"
+      + "  g.style.transform='none';\n"
       + "  var i=0;if(shown){do{i=Math.floor(Math.random()*FX.length)}while(i===fxLast&&FX.length>1)}\n"
       + "  fxLast=i;FX[i](n,o);shown=true;wi^=1;\n"
       + "  setTimeout(function(){if(o!==wl[wi]){stop(o);stop(o.firstChild);o.className='wall'}},3800);\n"
