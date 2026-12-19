@@ -412,7 +412,7 @@ pictures from it replace the animated background while nothing plays, a new one 
 (`--ei wallpaper_every <seconds>`, at least 10). The server only has to answer `GET <base>list` with
 one file name per line and `GET <base><name>` with the picture. The kiosk shrinks each picture to
 the screen before showing it, so 4K or 10 MB files are fine, and turns phone photos upright by their
-EXIF orientation. Pictures close to the screen's shape fill it; others show whole over a blurred
+EXIF orientation. Pictures with the screen's shape (16:9, within 5 %) fill it; others show whole over a blurred
 copy. With `--ez wall_fill true` (or the settings tile) landscape and square pictures fill the screen
 too: the crop keeps the faces Android's face finder sees, or sits a little above the middle when
 there are none. Portraits always show whole. Each picture drifts slowly (a gentle zoom in or out), and pictures change with a

@@ -347,7 +347,8 @@ final class Screensaver {
     int pw = turned ? o.outHeight : o.outWidth, ph = turned ? o.outWidth : o.outHeight;
     float ratio = (pw / (float) ph) / (w / (float) h);
     // Portraits always show whole: filling the screen with one would crop most of it away.
-    boolean fill = (ratio > 0.8f && ratio < 1.25f) || (fillAll && pw >= ph);
+    // Only 16:9 pictures (within 5 %) fill the screen unless fillAll asks for more.
+    boolean fill = (ratio > 0.95f && ratio < 1.05f) || (fillAll && pw >= ph);
     float scale = fill ? Math.max(w / (float) pw, h / (float) ph)
         : Math.min(w / (float) pw, h / (float) ph);
     int sample = 1;
