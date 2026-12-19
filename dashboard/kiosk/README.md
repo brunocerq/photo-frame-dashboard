@@ -412,10 +412,10 @@ pictures from it replace the animated background while nothing plays, a new one 
 (`--ei wallpaper_every <seconds>`, at least 10). The server only has to answer `GET <base>list` with
 one file name per line and `GET <base><name>` with the picture. The kiosk shrinks each picture to
 the screen before showing it, so 4K or 10 MB files are fine, and turns phone photos upright by their
-EXIF orientation. By default landscape and square pictures fill the screen: the crop keeps the faces
-Android's face finder sees, or sits a little above the middle when there are none. Portraits always
-show whole over a blurred copy. With `--ez wall_fill false` only pictures close to the screen's shape
-fill it. Each picture drifts slowly (a gentle zoom in or out), and pictures change with a
+EXIF orientation. Pictures close to the screen's shape fill it; others show whole over a blurred
+copy. With `--ez wall_fill true` (or the settings tile) landscape and square pictures fill the screen
+too: the crop keeps the faces Android's face finder sees, or sits a little above the middle when
+there are none. Portraits always show whole. Each picture drifts slowly (a gentle zoom in or out), and pictures change with a
 transition picked at random: fade, zoom, circle, diagonal wipe, curtain or slide. The server for this frame (nginx + Lua on
 the GL.iNet Flint router, port 8099) lives in the router repo `brunocerq/router-monitoring`, under
 `flint/etc/nginx/conf.d/wallpapers.conf` and `flint/etc/nginx/wallpapers/`; change it there.

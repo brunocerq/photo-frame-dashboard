@@ -7,6 +7,7 @@
     Fora da moldura (PC, tablet) mostra valores de exemplo e não grava nada.
     O botão casa volta ao dashboard principal pela navegação interna do SharpTools (sem recarregar).
 
+    v6 (2026-12-19): "Mostrar inteiras" passa a ser o padrão (também no kiosk) e aparece primeiro.
     v5 (2026-12-19): textos da opção das fotos escolhidos pelo Bruno: "Fotos que não são 16:9" com "Ampliar até encher" / "Mostrar inteiras", e nota sobre as fotos ao alto.
     v4 (2026-12-19): o cartão Tema passa para a coluna da esquerda, por baixo do Escurecer (cabia mal e ficava cortado em baixo); sem os cartões vazios "Em breve".
     v3 (2026-12-19): "Enquadrar fotos" passa a "Horizontais: Preencher o ecrã / Inteiras". As fotos ao alto aparecem sempre inteiras sobre o fundo desfocado.
@@ -105,7 +106,7 @@ main{flex:1;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:auto 1
       <div class="row"><span class="lbl">Fundo quando nada toca</span>
         <div class="seg" data-key="wallpapers" id="walls"></div></div>
       <div class="row"><span class="lbl">Fotos que não são 16:9</span>
-        <div class="seg" data-key="wall_fill" data-opts="1:Ampliar até encher,0:Mostrar inteiras"></div>
+        <div class="seg" data-key="wall_fill" data-opts="0:Mostrar inteiras,1:Ampliar até encher"></div>
         <span class="hint">As fotos ao alto aparecem sempre inteiras.</span></div>
       <div class="row"><span class="lbl">Muda de imagem a cada</span>
         <div class="seg" data-key="wallpaper_every" data-opts="30:30 s,60:1 min,120:2 min,300:5 min,600:10 min"></div></div>
@@ -134,7 +135,7 @@ main{flex:1;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:auto 1
 
   var cfg = {genericUrl:'http://192.168.8.1:8099/', personalUrl:'http://192.168.8.1:8098/', mainDashUrl:'xa7ollWEtulDvQgnVo8z'};
   var DEMO = {dim:true, dim_after:15, dim_level:20, saver:true, saver_after_s:300,
-              wallpapers:'http://192.168.8.1:8099/', wallpaper_every:60, wall_fill:true, theme:''};
+              wallpapers:'http://192.168.8.1:8099/', wallpaper_every:60, wall_fill:false, theme:''};
   var app = document.getElementById('app');
   var state = {};
 

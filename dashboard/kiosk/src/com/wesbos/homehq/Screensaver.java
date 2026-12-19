@@ -60,7 +60,7 @@ final class Screensaver {
   private volatile boolean playing;
   private volatile String wallBase;
   private volatile long wallEveryMs = 60000;
-  private volatile boolean wallFill = true;
+  private volatile boolean wallFill = false;
   private Thread waller;
   private final File cacheDir;
   private final int screenW, screenH;
