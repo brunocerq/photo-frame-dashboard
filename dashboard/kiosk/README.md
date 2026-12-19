@@ -62,7 +62,7 @@ does a touch close it.
 A settings tile can read and change the kiosk's settings without adb:
 
 - `HomeHQ.getSettings()` returns JSON: `dim`, `dim_after`, `dim_level`, `saver`, `saver_after_s`,
-  `wallpapers`, `wallpaper_every` and `theme` (never the Spotify token).
+  `wallpapers`, `wallpaper_every`, `wall_fill` and `theme` (never the Spotify token).
 - `HomeHQ.setSetting(key, value)` changes one of those keys (value as text, e.g. `"30"`, `"true"`)
   with the same limits as the `am start` extras, saves it and applies it at once. It returns false for
   an unknown key or a bad value. `wallpapers` must be an `http://192.168.x.x` address (or `""` to turn
@@ -409,7 +409,11 @@ With a wallpaper server (`--es wallpapers http://192.168.8.1:8099/`, empty to cl
 pictures from it replace the animated background while nothing plays, a new one every minute
 (`--ei wallpaper_every <seconds>`, at least 10). The server only has to answer `GET <base>list` with
 one file name per line and `GET <base><name>` with the picture. The kiosk shrinks each picture to
-the screen before showing it, so 4K or 10 MB files are fine. Pictures close to the screen's shape
-fill it; portraits show whole over a blurred copy. The server for this frame (nginx + Lua on
+the screen before showing it, so 4K or 10 MB files are fine, and turns phone photos upright by their
+EXIF orientation. By default every picture fills the screen: the crop keeps the faces Android's face
+finder sees, or sits a little above the middle when there are none. With `--ez wall_fill false` only
+pictures close to the screen's shape fill it, and others (portraits, squares) show whole over a
+blurred copy. Each picture drifts slowly (a gentle zoom in or out), and pictures change with a
+transition picked at random: fade, zoom, circle, diagonal wipe, curtain or slide. The server for this frame (nginx + Lua on
 the GL.iNet Flint router, port 8099) lives in the router repo `brunocerq/router-monitoring`, under
 `flint/etc/nginx/conf.d/wallpapers.conf` and `flint/etc/nginx/wallpapers/`; change it there.

@@ -100,6 +100,7 @@ public class MainActivity extends Activity {
   static final int DEFAULT_WALLPAPER_EVERY_S = 60;
   static final int DEFAULT_SAVER_AFTER_MIN = 5;
   static final String PREF_THEME = "theme";  // dashboard theme name, set on <html data-hq-theme>
+  static final String PREF_WALL_FILL = "wall_fill";  // true: every wallpaper fills the screen
   static final long EXIT_HOLD_MS = 1500;
   static final int CANCEL_POINTER_IDS = 10; // touch ids 0-9
   static final long RETRY_MS = 5000;
@@ -1170,6 +1171,7 @@ public class MainActivity extends Activity {
             .put("saver_after_s", p.getInt(PREF_SAVER_AFTER_S, DEFAULT_SAVER_AFTER_MIN * 60))
             .put("wallpapers", p.getString(PREF_WALLPAPERS, ""))
             .put("wallpaper_every", p.getInt(PREF_WALLPAPER_EVERY, DEFAULT_WALLPAPER_EVERY_S))
+            .put("wall_fill", p.getBoolean(PREF_WALL_FILL, true))
             .put("theme", getTheme())
             .toString();
       } catch (org.json.JSONException e) {
@@ -1211,6 +1213,10 @@ public class MainActivity extends Activity {
             break;
           case PREF_SAVER_AFTER_S:
             e.putInt(PREF_SAVER_AFTER_S, clamp(value, 30, 14400)).apply();
+            handler.post(() -> applySaverFlag(null));
+            break;
+          case PREF_WALL_FILL:
+            e.putBoolean(PREF_WALL_FILL, Boolean.parseBoolean(value)).apply();
             handler.post(() -> applySaverFlag(null));
             break;
           case PREF_WALLPAPER_EVERY:
@@ -1290,6 +1296,7 @@ public class MainActivity extends Activity {
         if (url == null || url.isEmpty()) edit.remove(PREF_WALLPAPERS);
         else edit.putString(PREF_WALLPAPERS, url);
       }
+      if (intent.hasExtra(PREF_WALL_FILL)) edit.putBoolean(PREF_WALL_FILL, intent.getBooleanExtra(PREF_WALL_FILL, true));
       if (intent.hasExtra(PREF_WALLPAPER_EVERY)) {
         edit.putInt(PREF_WALLPAPER_EVERY, Math.max(10, Math.min(86400,
             intent.getIntExtra(PREF_WALLPAPER_EVERY, DEFAULT_WALLPAPER_EVERY_S))));
@@ -1302,6 +1309,7 @@ public class MainActivity extends Activity {
     saver.setRefreshToken(token);
     String walls = prefs.getString(PREF_WALLPAPERS, null);
     int wallEvery = prefs.getInt(PREF_WALLPAPER_EVERY, DEFAULT_WALLPAPER_EVERY_S);
+    saver.setWallFill(prefs.getBoolean(PREF_WALL_FILL, true));
     saver.setWallpapers(walls, wallEvery);
     // Never log the token itself.
     Log.i(TAG, "Screensaver " + (saverEnabled ? "on (after " + saverAfterMs / 1000 + " s, Spotify "
