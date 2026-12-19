@@ -93,8 +93,9 @@ final class Screensaver {
   }
 
   /**
-   * true: every picture fills the screen, cropped around the faces it finds (or a little above the
-   * middle); false: only pictures close to the screen's shape fill it, others show whole.
+   * true: landscape and square pictures fill the screen, cropped around the faces it finds (or a
+   * little above the middle); false: only pictures close to the screen's shape fill it. Portraits
+   * always show whole.
    */
   void setWallFill(boolean fill) {
     wallFill = fill;
@@ -120,8 +121,18 @@ final class Screensaver {
     }
   }
 
+  private volatile String theme = "";
+
+  /** Dashboard theme name: the animated background (and "colour only") uses its colours. */
+  void setTheme(String name) {
+    theme = name == null ? "" : name;
+    final String js = "setTheme(" + JSONObject.quote(theme) + ")";
+    view.post(() -> view.evaluateJavascript(js, null));
+  }
+
   void show() {
     if (showing) return;
+    view.evaluateJavascript("setTheme(" + JSONObject.quote(theme) + ")", null);
     showing = true;
     view.onResume();
     view.setVisibility(View.VISIBLE);
@@ -310,10 +321,10 @@ final class Screensaver {
   }
 
   /**
-   * Scales a picture to the screen, turned upright by its EXIF orientation. With fillAll, or when
-   * the picture is close to the screen's shape, it fills the screen and the crop keeps the faces it
-   * finds (without faces, a little above the middle, where people and horizons usually are).
-   * Otherwise, such as a portrait with fillAll off, it shows whole over a blurred, darker copy.
+   * Scales a picture to the screen, turned upright by its EXIF orientation. A picture close to the
+   * screen's shape, or with fillAll any landscape or square one, fills the screen and the crop keeps
+   * the faces it finds (without faces, a little above the middle, where people and horizons usually
+   * are). Portraits, and with fillAll off other shapes, show whole over a blurred, darker copy.
    */
   static byte[] render(File file, int w, int h, boolean fillAll) throws IOException {
     int rotate = 0;
@@ -335,7 +346,8 @@ final class Screensaver {
     boolean turned = rotate == 90 || rotate == 270;
     int pw = turned ? o.outHeight : o.outWidth, ph = turned ? o.outWidth : o.outHeight;
     float ratio = (pw / (float) ph) / (w / (float) h);
-    boolean fill = fillAll || (ratio > 0.8f && ratio < 1.25f);
+    // Portraits always show whole: filling the screen with one would crop most of it away.
+    boolean fill = (ratio > 0.8f && ratio < 1.25f) || (fillAll && pw >= ph);
     float scale = fill ? Math.max(w / (float) pw, h / (float) ph)
         : Math.min(w / (float) pw, h / (float) ph);
     int sample = 1;
@@ -449,11 +461,13 @@ final class Screensaver {
   private static final String HTML =
       "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n"
       + "<style>\n"
-      + "html,body{margin:0;height:100%;overflow:hidden;background:#2a0e08;font-family:Lato,Roboto,sans-serif}\n"
+      + "html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);font-family:Lato,Roboto,sans-serif;transition:background 1s}\n"
+      + "/* Colours of the dashboard theme (setTheme). Default: Grafite & Âmbar. */\n"
+      + ":root{--bg:#0d0e10;--c1:rgba(58,61,68,.9);--c2:rgba(40,42,48,.9);--c3:rgba(255,181,71,.16)}\n"
       + ".blob{position:absolute;border-radius:50%;will-change:transform}\n"
-      + ".b1{width:95vw;height:95vw;left:-30vw;top:-40vw;background:radial-gradient(circle,rgba(191,54,12,1) 0%,rgba(191,54,12,.5) 35%,rgba(191,54,12,0) 70%);animation:m1 38s ease-in-out infinite alternate}\n"
-      + ".b2{width:85vw;height:85vw;right:-25vw;bottom:-40vw;background:radial-gradient(circle,rgba(150,45,14,1) 0%,rgba(150,45,14,.5) 35%,rgba(150,45,14,0) 70%);animation:m2 46s ease-in-out infinite alternate}\n"
-      + ".b3{width:60vw;height:60vw;left:30vw;top:15vh;background:radial-gradient(circle,rgba(220,70,24,.7) 0%,rgba(220,70,24,.3) 35%,rgba(220,70,24,0) 70%);animation:m3 54s ease-in-out infinite alternate}\n"
+      + ".b1{width:95vw;height:95vw;left:-30vw;top:-40vw;background:radial-gradient(circle,var(--c1) 0%,transparent 70%);animation:m1 38s ease-in-out infinite alternate}\n"
+      + ".b2{width:85vw;height:85vw;right:-25vw;bottom:-40vw;background:radial-gradient(circle,var(--c2) 0%,transparent 70%);animation:m2 46s ease-in-out infinite alternate}\n"
+      + ".b3{width:60vw;height:60vw;left:30vw;top:15vh;background:radial-gradient(circle,var(--c3) 0%,transparent 70%);animation:m3 54s ease-in-out infinite alternate}\n"
       + "@keyframes m1{to{transform:translate(30vw,25vh) scale(1.15)}}\n"
       + "@keyframes m2{to{transform:translate(-35vw,-20vh) scale(.9)}}\n"
       + "@keyframes m3{to{transform:translate(-25vw,-15vh) scale(1.3)}}\n"
@@ -515,6 +529,8 @@ final class Screensaver {
       + "  fxLast=i;FX[i](n,o);shown=true;wi^=1;\n"
       + "  setTimeout(function(){if(o!==wl[wi]){stop(o);stop(o.firstChild);o.className='wall'}},3800);\n"
       + "  document.body.classList.add('walls')};im.src=src}\n"
+      + "var THEMES={grafite:{bg:'#0d0e10',c1:'rgba(58,61,68,.9)',c2:'rgba(40,42,48,.9)',c3:'rgba(255,181,71,.16)'}};\n"
+      + "function setTheme(n){var t=THEMES[n]||THEMES.grafite,r=document.documentElement.style;for(var k in t)r.setProperty('--'+k,t[k])}\n"
       + "tick();setInterval(tick,1000);setInterval(drift,60000);\n"
       + "</script></body></html>\n"
       + "\n";

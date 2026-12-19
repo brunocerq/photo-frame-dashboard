@@ -1267,6 +1267,7 @@ public class MainActivity extends Activity {
     if (web == null) return;
     String t = getSharedPreferences(PREFS, MODE_PRIVATE).getString(PREF_THEME, "");
     if (!t.matches("[a-z0-9-]{0,24}")) t = "";
+    if (saver != null) saver.setTheme(t);
     web.evaluateJavascript("(function(t){var h=document.documentElement;"
         + "if(t)h.setAttribute('data-hq-theme',t);else h.removeAttribute('data-hq-theme');"
         + "var f=document.querySelectorAll('iframe');for(var i=0;i<f.length;i++){"

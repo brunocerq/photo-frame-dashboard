@@ -73,7 +73,9 @@ A settings tile can read and change the kiosk's settings without adb:
 sets it on the page as `<html data-hq-theme="name">` so the dashboard's Custom CSS can switch colours
 with `html[data-hq-theme="name"] { ... }`, and posts `{hqTheme: "name"}` to every iframe so custom
 tiles can follow (they can also ask `HomeHQ.getTheme()` when they start). An empty name removes the
-attribute and the CSS default applies.
+attribute and the CSS default applies. The screensaver's animated background (shown with no
+wallpaper server, or before the first picture) uses the theme's colours too; the theme names it knows
+are in `Screensaver.HTML` (`THEMES`), and an unknown name gets Grafite & Âmbar.
 
 ## Clear a vendor boot animation that covers the kiosk
 
@@ -410,10 +412,10 @@ pictures from it replace the animated background while nothing plays, a new one 
 (`--ei wallpaper_every <seconds>`, at least 10). The server only has to answer `GET <base>list` with
 one file name per line and `GET <base><name>` with the picture. The kiosk shrinks each picture to
 the screen before showing it, so 4K or 10 MB files are fine, and turns phone photos upright by their
-EXIF orientation. By default every picture fills the screen: the crop keeps the faces Android's face
-finder sees, or sits a little above the middle when there are none. With `--ez wall_fill false` only
-pictures close to the screen's shape fill it, and others (portraits, squares) show whole over a
-blurred copy. Each picture drifts slowly (a gentle zoom in or out), and pictures change with a
+EXIF orientation. By default landscape and square pictures fill the screen: the crop keeps the faces
+Android's face finder sees, or sits a little above the middle when there are none. Portraits always
+show whole over a blurred copy. With `--ez wall_fill false` only pictures close to the screen's shape
+fill it. Each picture drifts slowly (a gentle zoom in or out), and pictures change with a
 transition picked at random: fade, zoom, circle, diagonal wipe, curtain or slide. The server for this frame (nginx + Lua on
 the GL.iNet Flint router, port 8099) lives in the router repo `brunocerq/router-monitoring`, under
 `flint/etc/nginx/conf.d/wallpapers.conf` and `flint/etc/nginx/wallpapers/`; change it there.

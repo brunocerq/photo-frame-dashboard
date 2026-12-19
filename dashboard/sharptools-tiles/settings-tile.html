@@ -7,6 +7,7 @@
     Fora da moldura (PC, tablet) mostra valores de exemplo e não grava nada.
     O botão casa volta ao dashboard principal pela navegação interna do SharpTools (sem recarregar).
 
+    v3 (2026-12-19): "Enquadrar fotos" passa a "Horizontais: Preencher o ecrã / Inteiras". As fotos ao alto aparecem sempre inteiras sobre o fundo desfocado.
     v2 (2026-12-19): opção "Enquadrar fotos" (preencher o ecrã com recorte inteligente, ou inteiras). Precisa do kiosk com wall_fill.
     v1 (2026-12-19): primeira versão. Só o tema Grafite & Âmbar; os outros entram quando forem escolhidos.
 -->
@@ -98,7 +99,7 @@ main{flex:1;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:auto 1
         <div class="seg" data-key="saver_after_s" data-opts="60:1 min,120:2 min,300:5 min,600:10 min,900:15 min,1800:30 min"></div></div>
       <div class="row"><span class="lbl">Fundo quando nada toca</span>
         <div class="seg" data-key="wallpapers" id="walls"></div></div>
-      <div class="row"><span class="lbl">Enquadrar fotos</span>
+      <div class="row"><span class="lbl">Fotos horizontais e quadradas (ao alto ficam sempre inteiras)</span>
         <div class="seg" data-key="wall_fill" data-opts="1:Preencher o ecrã,0:Inteiras"></div></div>
       <div class="row"><span class="lbl">Muda de imagem a cada</span>
         <div class="seg" data-key="wallpaper_every" data-opts="30:30 s,60:1 min,120:2 min,300:5 min,600:10 min"></div></div>
