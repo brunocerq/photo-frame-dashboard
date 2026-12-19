@@ -415,7 +415,7 @@ the screen before showing it, so 4K or 10 MB files are fine, and turns phone pho
 EXIF orientation. Pictures with the screen's shape (16:9, within 5 %) fill it; others show whole over a blurred
 copy. With `--ez wall_fill true` (or the settings tile) landscape and square pictures fill the screen
 too: the crop keeps the faces Android's face finder sees, or sits a little above the middle when
-there are none. Portraits always show whole. Each picture drifts slowly (a gentle zoom in or out), and pictures change with a
+there are none. Portraits always show whole. Pictures that fill the screen drift slowly (a gentle zoom in or out; whole pictures stay still), and pictures change with a
 transition picked at random: fade, zoom, circle, diagonal wipe, curtain or slide. The server for this frame (nginx + Lua on
 the GL.iNet Flint router, port 8099) lives in the router repo `brunocerq/router-monitoring`, under
 `flint/etc/nginx/conf.d/wallpapers.conf` and `flint/etc/nginx/wallpapers/`; change it there.

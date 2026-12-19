@@ -61,6 +61,8 @@ final class Screensaver {
   private volatile String wallBase;
   private volatile long wallEveryMs = 60000;
   private volatile boolean wallFill = false;
+  /** Whether the last wallpaper fills the screen; only those drift with a slow zoom. */
+  private volatile boolean lastFilled = true;
   private Thread waller;
   private final File cacheDir;
   private final int screenW, screenH;
@@ -249,7 +251,7 @@ final class Screensaver {
         try {
           String data = nextWallpaper();
           if (data != null) {
-            final String js = "setWall(" + JSONObject.quote(data) + ")";
+            final String js = "setWall(" + JSONObject.quote(data) + "," + lastFilled + ")";
             view.post(() -> { if (showing) view.evaluateJavascript(js, null); });
           } else {
             wait = Math.min(wait, WALL_RETRY_MS);
@@ -313,7 +315,9 @@ final class Screensaver {
           out.write(buf, 0, n);
         }
       }
-      byte[] jpeg = render(file, screenW, screenH, wallFill);
+      boolean[] filled = new boolean[1];
+      byte[] jpeg = render(file, screenW, screenH, wallFill, filled);
+      lastFilled = filled[0];
       return "data:image/jpeg;base64," + Base64.encodeToString(jpeg, Base64.NO_WRAP);
     } finally {
       file.delete();
@@ -325,8 +329,9 @@ final class Screensaver {
    * screen's shape, or with fillAll any landscape or square one, fills the screen and the crop keeps
    * the faces it finds (without faces, a little above the middle, where people and horizons usually
    * are). Portraits, and with fillAll off other shapes, show whole over a blurred, darker copy.
+   * filled[0] tells which of the two it drew.
    */
-  static byte[] render(File file, int w, int h, boolean fillAll) throws IOException {
+  static byte[] render(File file, int w, int h, boolean fillAll, boolean[] filled) throws IOException {
     int rotate = 0;
     try {
       switch (new ExifInterface(file.getPath()).getAttributeInt(
@@ -368,6 +373,7 @@ final class Screensaver {
     Canvas canvas = new Canvas(out);
     Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
     int sw = src.getWidth(), sh = src.getHeight();
+    filled[0] = fill;
     if (fill) {
       canvas.drawBitmap(src, smartCrop(src, w, h), new Rect(0, 0, w, h), paint);
     } else {
@@ -521,11 +527,11 @@ final class Screensaver {
       + "function kenBurns(g){var zin=Math.random()<.5,s0=zin?1:1.12,s1=zin?1.12:1;\n"
       + " g.style.transformOrigin=R(15,85)+'% '+R(20,80)+'%';\n"
       + " g.animate([{transform:'scale('+s0+')'},{transform:'scale('+s1+')'}],{duration:90000,easing:'linear',fill:'forwards'})}\n"
-      + "function setWall(src){\n"
+      + "function setWall(src,move){\n"
       + " if(!src){wl.forEach(function(w){stop(w);stop(w.firstChild);w.className='wall'});shown=false;document.body.classList.remove('walls');return}\n"
       + " var im=new Image();im.onload=function(){var n=wl[wi^1],o=wl[wi],g=n.firstChild;\n"
       + "  stop(n);stop(g);g.style.backgroundImage='url(\"'+src+'\")';a.parentNode.insertBefore(n,a);n.className='wall on';\n"
-      + "  kenBurns(g);\n"
+      + "  if(move!==false)kenBurns(g);else g.style.transform='none';\n"
       + "  var i=0;if(shown){do{i=Math.floor(Math.random()*FX.length)}while(i===fxLast&&FX.length>1)}\n"
       + "  fxLast=i;FX[i](n,o);shown=true;wi^=1;\n"
       + "  setTimeout(function(){if(o!==wl[wi]){stop(o);stop(o.firstChild);o.className='wall'}},3800);\n"
