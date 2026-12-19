@@ -68,6 +68,12 @@ A settings tile can read and change the kiosk's settings without adb:
   an unknown key or a bad value. `wallpapers` must be an `http://192.168.x.x` address (or `""` to turn
   wallpapers off), because the bridge is visible to every frame of the page.
 - `HomeHQ.reloadPage()` reloads the dashboard.
+- `HomeHQ.openOverlay(idOrUrl)` opens another SharpTools dashboard (its id or
+  `https://sharptools.io/dashboard/view/<id>`) in a second WebView over the main one, which stays
+  loaded behind (hidden and paused). `HomeHQ.closeOverlay()` goes back to the main dashboard at once,
+  without SharpTools rebuilding it, and `HomeHQ.isOverlay()` tells a tile which of the two it is in.
+  Up to three opened dashboards stay loaded, so opening one again is instant too. On a slow frame,
+  going back to the main dashboard took about 7 s with SharpTools' own navigation.
 
 `theme` is a short name (`a-z`, `0-9`, `-`). After each page load, and whenever it changes, the kiosk
 sets it on the page as `<html data-hq-theme="name">` so the dashboard's Custom CSS can switch colours

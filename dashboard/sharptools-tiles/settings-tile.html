@@ -7,6 +7,8 @@
     Fora da moldura (PC, tablet) mostra valores de exemplo e não grava nada.
     O botão casa volta ao dashboard principal pela navegação interna do SharpTools (sem recarregar).
 
+    v7 (2026-12-19): na moldura, aberto por cima do principal (atalho "Definições" v1), o botão Início
+      fecha esta janela e volta logo ao principal, sem o voltar a montar.
     v6 (2026-12-19): "Mostrar inteiras" passa a ser o padrão (também no kiosk) e aparece primeiro.
     v5 (2026-12-19): textos da opção das fotos escolhidos pelo Bruno: "Fotos que não são 16:9" com "Ampliar até encher" / "Mostrar inteiras", e nota sobre as fotos ao alto.
     v4 (2026-12-19): o cartão Tema passa para a coluna da esquerda, por baixo do Escurecer (cabia mal e ficava cortado em baixo); sem os cartões vazios "Em breve".
@@ -237,6 +239,8 @@ main{flex:1;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:auto 1
   function flash(el){ el.classList.add('flash'); setTimeout(function(){ el.classList.remove('flash'); }, 400); }
   document.getElementById('home').addEventListener('click', function(){
     flash(this);
+    var k = bridge();
+    try{ if(k && k.isOverlay && k.isOverlay()){ k.closeOverlay(); return; } }catch(e){}
     var path = dashPath(cfg.mainDashUrl); if(!path) return;
     var msg = {action:'navigate', route:{path:path}};
     try{ window.top.postMessage(msg, '*'); }catch(e){}

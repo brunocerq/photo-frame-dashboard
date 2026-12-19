@@ -123,6 +123,11 @@ public class MainActivity extends Activity {
   static final long CLOCK_JUMP_MS = 10 * 60 * 1000;
 
   private WebView web;
+  private FrameLayout root;
+  /** Dashboards opened over the main one (HomeHQ.openOverlay), kept alive by id, newest last. */
+  private final java.util.LinkedHashMap<String, WebView> overlays = new java.util.LinkedHashMap<>();
+  private WebView shownOverlay;
+  static final int MAX_OVERLAYS = 3;
   private Button menuButton;
   private View dimShade;
   private Thread bootanimThread;
@@ -249,7 +254,7 @@ public class MainActivity extends Activity {
     s.setMediaPlaybackRequiresUserGesture(false);
     // Every page and frame (custom tiles run in iframes) sees this object, so it offers the dim
     // switch and the screensaver button and nothing else.
-    web.addJavascriptInterface(new KioskBridge(), "HomeHQ");
+    web.addJavascriptInterface(new KioskBridge(false), "HomeHQ");
     // Keep navigation inside the kiosk. When the kiosk starts at boot before Wi-Fi is up, the
     // first load fails and would stay on the error page, so retry failed main-frame loads.
     // The offline screen covers WebView's error page until a load succeeds.
@@ -355,7 +360,7 @@ public class MainActivity extends Activity {
     column.setOrientation(LinearLayout.VERTICAL);
     column.addView(buildPortalBar());
     column.addView(web, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
-    FrameLayout root = new FrameLayout(this);
+    root = new FrameLayout(this);
     root.addView(column);
     root.addView(buildOffline());
     menuButton = new Button(this);
@@ -401,7 +406,7 @@ public class MainActivity extends Activity {
     super.onResume();
     resumed = true;
     web.resumeTimers();
-    web.onResume();
+    if (saver == null || !saver.isShowing()) current().onResume();
     NavigationService.setDashboardVisible(true);
     scheduleDim();
     scheduleSaver();
@@ -422,6 +427,7 @@ public class MainActivity extends Activity {
     cancelExit();
     // pauseTimers affects every WebView in this app process. Native retries need pausing too.
     web.onPause();
+    if (shownOverlay != null) shownOverlay.onPause();
     web.pauseTimers();
     handler.removeCallbacks(retry);
     handler.removeCallbacks(stall);
@@ -1127,6 +1133,37 @@ public class MainActivity extends Activity {
    * These calls arrive on a WebView thread; changes run on the main thread.
    */
   final class KioskBridge {
+    private final boolean inOverlay;
+
+    KioskBridge(boolean inOverlay) {
+      this.inOverlay = inOverlay;
+    }
+
+    /**
+     * Opens a SharpTools dashboard (its id or its /dashboard/view/ address) over the main one,
+     * which stays loaded behind, so going back is instant instead of rebuilding it. The opened
+     * dashboard also stays loaded (up to MAX_OVERLAYS), so opening it again is instant too.
+     */
+    @JavascriptInterface
+    public boolean openOverlay(String dash) {
+      final String id = dashboardId(dash);
+      if (id == null) return false;
+      handler.post(() -> showOverlay(id));
+      return true;
+    }
+
+    /** Back to the main dashboard. */
+    @JavascriptInterface
+    public void closeOverlay() {
+      handler.post(MainActivity.this::closeOverlay);
+    }
+
+    /** Whether this page is a dashboard opened with openOverlay. */
+    @JavascriptInterface
+    public boolean isOverlay() {
+      return inOverlay;
+    }
+
     @JavascriptInterface
     public boolean isSaverOn() {
       return getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(PREF_SAVER, false);
@@ -1249,7 +1286,7 @@ public class MainActivity extends Activity {
     /** Reloads the dashboard, for a settings tile's "reload" button. */
     @JavascriptInterface
     public void reloadPage() {
-      handler.post(() -> web.reload());
+      handler.post(() -> current().reload());
     }
   }
 
@@ -1268,10 +1305,93 @@ public class MainActivity extends Activity {
     String t = getSharedPreferences(PREFS, MODE_PRIVATE).getString(PREF_THEME, "");
     if (!t.matches("[a-z0-9-]{0,24}")) t = "";
     if (saver != null) saver.setTheme(t);
-    web.evaluateJavascript("(function(t){var h=document.documentElement;"
+    applyThemeTo(web, t);
+    for (WebView w : overlays.values()) applyThemeTo(w, t);
+  }
+
+  private void applyThemeTo(WebView w, String t) {
+    w.evaluateJavascript("(function(t){var h=document.documentElement;"
         + "if(t)h.setAttribute('data-hq-theme',t);else h.removeAttribute('data-hq-theme');"
         + "var f=document.querySelectorAll('iframe');for(var i=0;i<f.length;i++){"
         + "try{f[i].contentWindow.postMessage({hqTheme:t},'*');}catch(e){}}})('" + t + "')", null);
+  }
+
+  /** The dashboard on screen: an overlay, or the main one. */
+  private WebView current() {
+    return shownOverlay != null ? shownOverlay : web;
+  }
+
+  /** A SharpTools dashboard id from an id or a .../dashboard/view/<id> address, or null. */
+  static String dashboardId(String v) {
+    if (v == null) return null;
+    v = v.trim();
+    java.util.regex.Matcher m = java.util.regex.Pattern
+        .compile("^(?:https://sharptools\\.io)?/?(?:dashboard/view/)?([A-Za-z0-9]{8,40})/?(?:[?#].*)?$").matcher(v);
+    return m.matches() ? m.group(1) : null;
+  }
+
+  private void showOverlay(String id) {
+    WebView w = overlays.remove(id);
+    if (w == null) {
+      w = new WebView(this);
+      WebSettings s = w.getSettings();
+      s.setJavaScriptEnabled(true);
+      s.setDomStorageEnabled(true);
+      s.setUseWideViewPort(true);
+      s.setMediaPlaybackRequiresUserGesture(false);
+      w.addJavascriptInterface(new KioskBridge(true), "HomeHQ");
+      w.setWebViewClient(new WebViewClient() {
+        @Override
+        public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
+          return localAsset(req.getUrl());
+        }
+
+        @Override
+        public void onPageFinished(WebView view, String url) {
+          applyThemeTo(view, getSharedPreferences(PREFS, MODE_PRIVATE).getString(PREF_THEME, ""));
+        }
+
+        @Override
+        public void onReceivedSslError(WebView view, SslErrorHandler h, SslError error) {
+          h.cancel(); // never bypass a certificate error
+        }
+      });
+      w.setBackgroundColor(Color.BLACK);
+      w.setVisibility(View.INVISIBLE);
+      root.addView(w, 1, new FrameLayout.LayoutParams(
+          FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+      w.loadUrl("https://sharptools.io/dashboard/view/" + id + "?kiosk=true");
+      Log.i(TAG, "Overlay " + id + " loading");
+    }
+    overlays.put(id, w);
+    while (overlays.size() > MAX_OVERLAYS) {
+      String eldest = overlays.keySet().iterator().next();
+      WebView old = overlays.remove(eldest);
+      if (old == shownOverlay) shownOverlay = null;
+      root.removeView(old);
+      old.destroy();
+    }
+    if (shownOverlay != null && shownOverlay != w) {
+      shownOverlay.setVisibility(View.INVISIBLE);
+      shownOverlay.onPause();
+    }
+    cancelPageTouches();
+    shownOverlay = w;
+    if (saver != null && saver.isShowing()) return; // shown when the screensaver closes
+    w.setVisibility(View.VISIBLE);
+    if (resumed) w.onResume();
+    web.setVisibility(View.INVISIBLE);
+    web.onPause();
+  }
+
+  private void closeOverlay() {
+    if (shownOverlay == null) return;
+    shownOverlay.setVisibility(View.INVISIBLE);
+    shownOverlay.onPause();
+    shownOverlay = null;
+    if (saver != null && saver.isShowing()) return;
+    web.setVisibility(View.VISIBLE);
+    if (resumed) web.onResume();
   }
 
   /** Saved screensaver settings: on/off, idle minutes, and the Spotify refresh token for covers. */
@@ -1336,16 +1456,16 @@ public class MainActivity extends Activity {
     saver.show();
     // The dashboard behind the screensaver needn't draw: hide and pause it so it stops animating
     // (its scripts keep running, so device states stay current). Saves CPU and heat.
-    web.setVisibility(View.INVISIBLE);
-    web.onPause();
+    current().setVisibility(View.INVISIBLE);
+    current().onPause();
   }
 
   /** Closes the screensaver and brings the dashboard back. */
   private void hideSaver() {
     if (!saver.isShowing()) return;
     saver.hide();
-    web.setVisibility(View.VISIBLE);
-    if (resumed) web.onResume();
+    current().setVisibility(View.VISIBLE);
+    if (resumed) current().onResume();
   }
 
   private void scheduleDim() {
@@ -1436,6 +1556,7 @@ public class MainActivity extends Activity {
 
   @Override
   public void onBackPressed() {
-    if (web.canGoBack()) web.goBack();
+    if (shownOverlay != null) closeOverlay();
+    else if (web.canGoBack()) web.goBack();
   }
 }

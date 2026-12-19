@@ -1,5 +1,8 @@
 <!--
-  Tile Meteorologia v13 (Bruno, moldura 1920x1080)
+  Tile Meteorologia v14 (Bruno, moldura 1920x1080)
+  v14: na moldura, abre a meteo grande numa janela por cima do principal (HomeHQ.openOverlay do
+  kiosk) e o botão casa / o regresso automático fecham-na, sem voltar a montar o principal. Fora
+  da moldura continua a navegação do SharpTools.
   v13: as nuvens sem chuva (nublado, muito nublado, sol/lua com nuvens) voltam a ter a linha de baixo,
   que se perdia ao tirar a animação.
   v12: corrige a v11, que não arrancava no SharpTools (os ícones iam codificados com %xx, que o
@@ -10,19 +13,8 @@
   animação; já não se descarregam do meteocons.com.
   v10: pede sempre ao Open-Meteo os dados completos (horas e 7 dias), seja qual for o tamanho do
   tile, e mostra o motivo no cartão das 24 h se esses dados faltarem.
-  v9: corrige a vista grande vazia (24 h e semana) quando o tile arranca pequeno e só depois
-  fica grande: verifica o tamanho a cada 2 s e volta a pedir os dados que faltam.
-  v8: vista grande com as cores do MAIN: fundo #0d0e10 e cartões opacos #191b1f (na v7 tinham
-  branco a 7% por cima e davam #27292b).
-  v7: igual à v6, mas muda de dashboard pela navegação interna do SharpTools (postMessage
-  {action:'navigate'}), sem recarregar a página.
-  v6: a vista pequena é igual à v5 (% de chuva em âmbar, linhas subtis, visual Grafite & Âmbar). Tocar nela abre o dashboard da meteo, onde o mesmo
-  tile, em ecrã inteiro (largura >= 700 px), mostra a vista grande com mais detalhes.
-  Base: "Open Weather" custom tile do SharpTools (versão 2026-04-09), reduzida a:
-  - OpenWeather 2.5 (+ Open-Meteo só para a máx/mín de hoje, sem chave)
-  - layout Default (hoje à esquerda, 4 dias à direita)
-  - português, métrico, 24 h
-  - guarda os últimos dados e mostra-os se a rede falhar
+  (v1–v9: histórico nas versões anteriores.)
+  Base: "Open Weather" custom tile do SharpTools (2026-04-09), reduzida.
 -->
 <!-- Do not edit below -->
 <script type="application/json" id="tile-settings">
@@ -327,6 +319,12 @@
     if (v.charAt(0) === '/') return v.split('?')[0];
     return '/dashboard/view/' + v;
   }
+  // Ponte do kiosk da moldura (só existe lá).
+  function kiosk() {
+    try { if (window.HomeHQ) return window.HomeHQ; } catch (e) {}
+    try { if (window.parent && window.parent.HomeHQ) return window.parent.HomeHQ; } catch (e) {}
+    return null;
+  }
   function stNavigate(v) {
     var path = dashPath(v);
     if (!path) return;
@@ -430,11 +428,15 @@
       onSmallTap: function () {
         if (this.big || !this.bigDashUrl) return;
         try { sessionStorage.setItem(FROM_MAIN_KEY, String(Date.now())); } catch (e) {}
+        var k = kiosk();
+        if (k && k.openOverlay && k.openOverlay(this.bigDashUrl)) return;
         stNavigate(this.bigDashUrl);
       },
       // Botão casa: volta ao dashboard principal pela navegação interna (sem recarregar)
       goMain: function () {
         try { sessionStorage.removeItem(FROM_MAIN_KEY); } catch (e) {}
+        var k = kiosk();
+        if (k && k.isOverlay && k.isOverlay()) { k.closeOverlay(); return; }
         stNavigate(this.mainDashUrl || DEFAULT_MAIN_DASH);
       },
       // Na vista grande, sem toques durante uns minutos, volta sozinho (só se veio do principal)
@@ -444,6 +446,8 @@
         if (!this.big || !this.autoBackMs) return;
         var from = null;
         try { from = sessionStorage.getItem(FROM_MAIN_KEY); } catch (e) {}
+        var k = kiosk();
+        if (k && k.isOverlay && k.isOverlay()) from = 'overlay';
         if (!from) return;
         this.idleTimer = setTimeout(function () { vm.goMain(); }, this.autoBackMs);
       },
